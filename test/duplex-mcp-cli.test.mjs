@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -12,6 +12,7 @@ import { fakeCordisCtx, fakeDsh, makeTmpDir, postSettingsAction } from './fake-d
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MCP_BIN = path.join(ROOT_DIR, 'mcp', 'server.mjs')
+const CLI_BIN = path.join(ROOT_DIR, 'bin', 'dsh-bridge.mjs')
 
 function spawnMcpHarness(t, { stateDir, client = 'antigravity' }) {
   const child = spawn(process.execPath, [MCP_BIN, '--client', client, '--state-dir', stateDir], {
@@ -173,10 +174,11 @@ test('real child-process stdio MCP E2E: initialize -> tools/list (9 tools) -> st
   await postSettingsAction(dsh, { action: 'setAllowCreateSession', allowCreateSession: true })
   const okCreate = await mcp.rpc('tools/call', {
     name: 'dsh_create_session',
-    arguments: { workspace: 'ws-1', text: 'created via MCP', preset: 'read-only', wait: true },
+    arguments: { workspace: 'ws-1', text: 'created via MCP', preset: 'read-only', model: 'deepseek/deepseek-reasoner', wait: true },
   })
   assert.equal(okCreate.result.isError, false)
   assert.equal(okCreate.result.structuredContent.preset, 'read-only')
+  assert.equal(okCreate.result.structuredContent.model, 'deepseek/deepseek-reasoner')
   assert.equal(okCreate.result.structuredContent.turn.finalText, 'answer to: created via MCP')
 
   const schema = listRes.result.tools.find(tool => tool.name === 'dsh_create_session').inputSchema
@@ -189,9 +191,10 @@ test('real child-process stdio MCP E2E: initialize -> tools/list (9 tools) -> st
   const accepted = await mcp.rpc('tools/call', fullRequest)
   assert.equal(accepted.result.structuredContent.preset, full)
   const io = captureStreams()
-  const exit = await runCli(['--state-dir', stateDir, '--json', 'create', 'ws-1', '--preset', full], io)
+  const exit = await runCli(['--state-dir', stateDir, '--json', 'create', 'ws-1', '--preset', full, '--model', 'deepseek/deepseek-reasoner:max'], io)
   assert.equal(exit, 0, io.err())
   assert.equal(JSON.parse(io.out()).preset, full)
+  assert.equal(JSON.parse(io.out()).model, 'deepseek/deepseek-reasoner:max')
 })
 
 test('Full-Duplex E2E: DSH -> External Leader blocking ask/reply via real MCP child process + deliverToSession RBAC', async (t) => {
@@ -520,4 +523,16 @@ test('CLI bin/dsh-bridge.mjs smoke test: doctor, list, status, send, wait, post,
   assert.equal(inbox.code, 0)
   assert.equal(inbox.json.messages.length, 1)
   assert.equal(inbox.json.messages[0].text, 'build green')
+})
+
+test('CLI and MCP entry points run when launched through a symlink, as package manager bins are', (t) => {
+  const dir = makeTmpDir(t)
+  const run = (target, args, input) => {
+    const link = path.join(dir, path.basename(target))
+    fs.symlinkSync(target, link)
+    return spawnSync(process.execPath, [link, ...args], { input, encoding: 'utf8', timeout: 10_000 })
+  }
+  assert.match(run(CLI_BIN, ['--help']).stdout, /^Usage: dsh-bridge/)
+  const ping = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) + '\n'
+  assert.deepEqual(JSON.parse(run(MCP_BIN, ['--state-dir', dir], ping).stdout), { jsonrpc: '2.0', id: 1, result: {} })
 })

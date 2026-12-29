@@ -9,17 +9,16 @@
  *   send <sid> <text> [--mode steer|inject|queue] [--sender <id>] [--as-user] [--request-id <id>] [--wait] [--timeout <sec>]
  *   wait <sid> [--timeout 60] [--after <seq>]
  *   cancel <sid>
- *   create <ws> [text] [--preset <read-only|workspace-write|danger-full-access>] [--wait] [--timeout <sec>]
+ *   create <ws> [text] [--preset <read-only|workspace-write|danger-full-access>] [--model <provider/model[:effort]>] [--wait] [--timeout <sec>]
  *   post --channel <ch> --from <peer> --to <peer> [--kind <k>] [--reply-to <id>] [--deliver-session <sid>] [--deliver-mode steer|inject|queue] [--sender <id>] [--as-user] <text>
  *   ask  --channel <ch> --from <peer> --to <peer> [--kind review_request] [--timeout 60] <text>
  *   inbox --channel <ch> [--after <seq>] [--to <peer>] [--wait <sec>] [--limit <n>]
  */
 
 import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createBridgeClient, resolveClientOptions } from '../lib/client.js'
 import { ALLOWED_PRESETS, socketPathOf, statusPathOf, tokenPathOf } from '../lib/config.js'
+import { isMainModule } from '../lib/main-module.js'
 
 const USAGE = `Usage: dsh-bridge [--json] [--client <name>] [--state-dir <dir>] [--socket <path>] <command> [options]
 
@@ -31,7 +30,8 @@ Session Control Commands:
                                               Deliver agent-message (default mode: steer) or --as-user prompt
   wait <session-id> [--timeout 60]            Wait for a turn to finish or request human input
   cancel <session-id>                         Request turn cancellation for an allowlisted session
-  create <workspace> [text] [--preset <p>]    Create a new session (requires allowCreateSession=true in Settings)
+  create <workspace> [text] [--preset <p>] [--model <provider/model[:effort]>]
+                                              Create a new session (requires allowCreateSession=true in Settings)
                                               Presets: ${ALLOWED_PRESETS.join(', ')}
 
 Full-Duplex Bus Commands:
@@ -253,26 +253,29 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
 
       case 'create': {
         let preset = undefined
+        let model = undefined
         let wait = false
         let timeoutSec = 60
         const pos = []
         for (let i = 0; i < args.length; i++) {
           const a = args[i]
           if (a === '--preset' && args[i + 1]) preset = args[++i]
+          else if (a === '--model' && args[i + 1]) model = args[++i]
           else if (a === '--wait') wait = true
           else if (a === '--timeout' && args[i + 1]) timeoutSec = Number(args[++i])
           else pos.push(a)
         }
         const [ws, ...textParts] = pos
         const text = textParts.join(' ')
-        if (!ws) throw new Error(`Usage: dsh-bridge create <workspace> [text] [--preset ${ALLOWED_PRESETS.join('|')}]`)
+        if (!ws) throw new Error(`Usage: dsh-bridge create <workspace> [text] [--preset ${ALLOWED_PRESETS.join('|')}] [--model <provider/model[:effort]>]`)
         const res = await bridge.createSession({
           workspace: ws,
           ...(text.trim() ? { text } : {}),
           ...(preset ? { preset } : {}),
+          ...(model ? { model } : {}),
           ...(wait ? { wait: true, timeoutMs: Math.round(timeoutSec * 1000) } : {}),
         })
-        print(res, r => `Created ${r.sessionId} in ${r.workspaceId} (preset=${r.preset}, prompted=${r.prompted})`)
+        print(res, r => `Created ${r.sessionId} in ${r.workspaceId} (preset=${r.preset}${r.model ? `, model=${r.model}` : ''}, prompted=${r.prompted})`)
         return 0
       }
 
@@ -380,7 +383,7 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   runCli().then((code) => {
     process.exitCode = code
   })

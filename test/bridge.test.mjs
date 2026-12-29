@@ -418,6 +418,52 @@ test('allowCreateSession default-OFF -> live Settings toggle ON -> create_sessio
   )
 })
 
+test('create_session selects a model for that session only, and checks it before creating anything', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowCreateSession: true, allowWorkspaces: ['ws-1'] })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+
+  dsh.timeline.length = 0
+  const created = await client.createSession({ workspace: 'ws-1', model: 'hf-claude/org/claude:max', text: 'review' })
+  assert.equal(created.model, 'hf-claude/org/claude:max')
+  assert.deepEqual(dsh.timeline.slice(0, 4), ['create', 'setPreset:workspace-write', 'model:hf-claude/org/claude:max', 'agent:steer'])
+  const listed = (await client.listSessions()).sessions.find(s => s.sessionId === created.sessionId)
+  assert.equal(listed.model, created.model, 'the reported format is the one create_session accepts')
+  assert.ok(!dsh.calls.some(c => JSON.stringify(c).includes('selectModel')), 'the RPC that changes the default model is never used')
+
+  const before = dsh.sessions.size
+  for (const [model, code] of [
+    ['no-slash', 'INVALID_MODEL'],
+    ['deepseek/no-such-model', 'MODEL_UNAVAILABLE'],
+    ['deepseek/deepseek-reasoner:unsupported', 'MODEL_UNAVAILABLE'],
+  ]) {
+    await assert.rejects(
+      () => client.createSession({ workspace: 'ws-1', model, text: 'x' }),
+      err => err.status === 400 && err.code === code,
+      model,
+    )
+  }
+  assert.equal(dsh.sessions.size, before, 'a rejected model leaves no blank session behind')
+})
+
+test('a requested model fails closed when the host cannot validate it', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  const ctx = fakeCordisCtx(dsh, { omit: ['llm'] })
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowCreateSession: true, allowWorkspaces: ['ws-1'] })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  await assert.rejects(
+    () => client.createSession({ workspace: 'ws-1', model: 'deepseek/deepseek-reasoner' }),
+    err => err.status === 503 && err.code === 'CAPABILITY_UNAVAILABLE',
+  )
+  assert.equal(dsh.sessions.size, 0)
+  assert.match((await client.createSession({ workspace: 'ws-1' })).sessionId, /^session-/)
+})
+
 test('Full Access is applied only to new sessions after the owner opts in', async (t) => {
   const stateDir = makeTmpDir(t)
   const dsh = fakeDsh()

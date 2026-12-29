@@ -12,7 +12,7 @@
  *    - One non-owner Peer per external client (`interactions: 'none'`).
  *    - Only `session/prompt`, `session/state`, `session/wait`, `session/cancel` on allowlisted sessions.
  *    - `session/create` granted ONLY while `allowCreateSession === true`, invalidated immediately when toggled OFF.
- *    - Never calls `session/selectModel` or `commands/execute`; never falls back to owner.
+ *    - Never calls `session/selectModel` (it also changes the owner's default model) or `commands/execute`; never falls back to owner.
  * 4. Manage the private Unix domain socket server (`<stateDir>/bridge.sock`, `0600`) with Bearer auth,
  *    hosting both session-control RPCs and the Full-Duplex Bidirectional Message Bus (`lib/duplex.js`).
  */
@@ -44,6 +44,7 @@ import {
   normalizeSenderId,
   normalizeSessionId,
   normalizeWorkspaceEntry,
+  parseModelSpec,
   readToken,
   resolveConfig,
   rotateToken,
@@ -84,6 +85,7 @@ export const OPTIONAL_CAPABILITIES = Object.freeze([
   'sessionProjections',
   'workspaceController',
   'workspaceRegistry',
+  'llm',
 ])
 export const WAITING_PROJECTION_KEY = 'dshBridgeWaiting'
 
@@ -196,6 +198,7 @@ export function apply(ctx, rawConfig) {
       sessionProjections: probeService(ctx, 'sessionProjections'),
       workspaceController: probeService(ctx, 'workspaceController'),
       workspaceRegistry: probeService(ctx, 'workspaceRegistry'),
+      llm: probeService(ctx, 'llm'),
     },
     adapter: null,
     unregisterPolicy: null,
@@ -945,10 +948,20 @@ export function apply(ctx, rawConfig) {
         agentPreset = params.agentPreset
       }
 
+      let model = null
+      if (params?.model != null) {
+        try {
+          model = parseModelSpec(params.model)
+        } catch (err) {
+          throw bridgeError('INVALID_MODEL', err.message, 400)
+        }
+      }
+
       const presetPlan = state.adapter.preflightCreatePreset({
         maxCreatePreset: state.effective.maxCreatePreset,
         requestedPreset: params?.preset ?? null,
       })
+      if (model) await state.adapter.preflightModel(model)
 
       const reservedSessionId = `session-${crypto.randomUUID()}`
       const claimId = crypto.randomUUID()
@@ -970,6 +983,7 @@ export function apply(ctx, rawConfig) {
       let appliedPreset
       try {
         appliedPreset = await state.adapter.applyCreatePresetPlan(createdSessionId, presetPlan)
+        if (model) await state.adapter.selectSessionModel(createdSessionId, model)
       } catch (err) {
         state.adapter.invalidateClient(client)
         throw err
@@ -1012,6 +1026,7 @@ export function apply(ctx, rawConfig) {
         sessionId: createdSessionId,
         workspaceId,
         preset: appliedPreset,
+        ...(model ? { model: `${model.provider}/${model.model}${model.reasoningEffort ? ':' + model.reasoningEffort : ''}` } : {}),
         prompted,
         ...(promptReceipt ? {
           mode: promptReceipt.mode,
@@ -1329,6 +1344,7 @@ export function apply(ctx, rawConfig) {
             getPermissionPresets: () => state.services.permissionPresets,
             getSessionController: () => state.services.sessionController,
             getWorkspaceRegistry: () => state.services.workspaceRegistry,
+            getLlm: () => state.services.llm,
             canRelay: id => state.effective.enabled && Boolean(sessionAllowReason(id)),
             log,
           })

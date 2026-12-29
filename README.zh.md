@@ -15,7 +15,7 @@
   - 会话访问权限仅包括 `session/prompt`、`session/state`、`session/wait` 与 `session/cancel`。默认按会话 ID（`allowSessions`）和工作区（`allowWorkspaces`）放行。
   - **允许所有会话**（`allowAllSessions`，默认关闭）对所有已接入的客户端生效。开启后，DSH 列出的现有和后续主会话都可访问，包含会话事件和双工投递。子智能体不在此开关的授权范围内，归档会话仍受宿主限制。关闭开关立即恢复已保存的白名单，已写入通道的历史消息仍会保留。
   - **仅当** `allowCreateSession === true` 时才在白名单工作区上授予 `session/create`；在设置页关闭该开关时会立即触发 `ctx.remoteAccess.invalidate(...)`，并以 HTTP `403`（`CREATE_SESSION_DISABLED`）拒绝一切 `create_session` 请求。
-  - 永不调用 `session/selectModel`（避免篡改本机默认模型）或 `commands/execute`。
+  - 永不调用 `session/selectModel`（避免篡改本机默认模型）或 `commands/execute`。新建会话时指定的 `model` 只写进该会话。
   - 在 **外部主控桥接 → 新建会话策略 → 新建会话默认权限上限** 中，可选仅可查看（`read-only`）、工作区内修改（`workspace-write`，初始值）或完全权限（`danger-full-access`）。桥接会在投递首条消息前应用权限，保留已有会话和 DSH 的全局设置。静态配置中显式指定的 `maxCreatePreset` 是设置页也不能突破的上限。
   - **完全权限**允许新会话修改工作区外的文件，执行命令无需逐次审批。选择此项后，所有接入客户端在白名单工作区新建会话时都默认使用完全权限。单次调用可用 MCP 的 `preset` 或 CLI 的 `--preset` 请求更低权限。客户端请求超出上限时返回 `PRESET_NOT_ALLOWED`。
 - **纯本机私有传输**：
@@ -138,7 +138,7 @@ tool_timeout_sec = 320
 | `dsh_send_prompt` | 通过 DSH 原生 `agent-message`（`form: "relay"`）向白名单会话投递智能体消息（`mode` 默认 `"steer"`、可选 `"inject"` 被动不唤醒与 `"queue"` 排入下一轮；支持 `sender`、`asUser`、幂等 `requestId` 及 `wait: true`） |
 | `dsh_wait_turn` | 等待当前轮次结束（`idle`）、停在人工审批/提问（`input-required`）或超时，并返回最终回答文本 |
 | `dsh_cancel_turn` | 请求取消白名单会话中正在运行的轮次 |
-| `dsh_create_session` | 在白名单工作区内创建新会话（需设置页开启 `allowCreateSession`，自动执行 `maxCreatePreset` 限权） |
+| `dsh_create_session` | 在白名单工作区内创建新会话（需设置页开启 `allowCreateSession`，自动执行 `maxCreatePreset` 限权）；可用 `model` 指定该会话的模型，格式 `provider/model[:effort]` |
 | `dsh_duplex_post` | 向全双工通道（`<stateDir>/channels/<ch>.jsonl`）投递消息；支持同时注入白名单会话（`deliver_to_session: true`，`deliver_mode: "steer" \| "inject" \| "queue"`，`sender`，`as_user`）或阻塞等待回复（`await_reply: true`） |
 | `dsh_duplex_read` | 按游标 `after_seq` 非阻塞读取通道消息（支持 `to_filter` 过滤接收方） |
 | `dsh_duplex_wait` | 通道零轮询响应式长等待：有新消息或 DSH 会话事件到达的瞬间立即唤醒返回 |
@@ -185,7 +185,7 @@ node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "本轮结束后�
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "显式以用户气泡发送" --as-user           # 可选 user-prompt RPC 逃生通道
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs wait session-<id> --timeout 60
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs cancel session-<id>
-node /path/to/dsh-bridge/bin/dsh-bridge.mjs create <workspace-id> "检查最近提交"
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs create <workspace-id> "检查最近提交" --model <provider/model[:effort]>
 
 # 全双工消息总线
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs post  --channel coord --from dsh --to codex --kind status "构建已通过"
