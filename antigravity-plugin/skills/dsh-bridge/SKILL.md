@@ -35,7 +35,7 @@ Use the `dsh-bridge` MCP server tools to act as a sanctioned external Meta-Leade
   - Optional `sender` (`^[A-Za-z0-9._:@/-]{1,96}$`), idempotent `requestId`, `wait: true`, `timeoutMs`, and `asUser: true` escape hatch (routes via `session/prompt` RPC as a user bubble; `"steer" | "queue"` only, rejects `"inject"` with `400`).
 - **`dsh_wait_turn`**: Block (up to `timeoutMs`, default `60000`) until the turn reaches `idle` (returning `finalText`), hits `input-required` (`waitingForUser: true`), or times out (`timedOut: true`). Never poll `dsh_session_status` in a tight loop—use `dsh_wait_turn` or `dsh_duplex_wait`.
 - **`dsh_cancel_turn`**: Request cancellation of the active turn in `sessionId`.
-- **`dsh_create_session`**: Create a new session in an allowlisted `workspace` (`preset`: `'read-only'` or `'workspace-write'`, optional initial `text` and `wait`). Only succeeds when `allowCreateSession` is enabled in DSH Settings.
+- **`dsh_create_session`** creates a session in an allowlisted `workspace` when `allowCreateSession` is enabled. The optional `preset` accepts `read-only`, `workspace-write`, or `danger-full-access` (Full Access), up to the owner's `maxCreatePreset` limit. Omit it to use the bridge default. Optional `text` and `wait` start and wait for the first turn.
 
 ### 2. Full-Duplex Bidirectional Bus (`dsh_duplex_*`)
 

@@ -6,6 +6,11 @@
   if (typeof window === 'undefined' || window.__ModuleLoader__ === undefined) return
   const ID = '@local/dsh-bridge'
   const NS = 'dsh-bridge'
+  const presetLabels = {
+    'read-only': 'presetReadOnly',
+    'workspace-write': 'presetWorkspaceWrite',
+    'danger-full-access': 'presetFullAccess',
+  }
 
   const en = {
     nav: 'External Leader Bridge',
@@ -44,8 +49,13 @@
     createToggleDesc: 'OFF by default. When enabled, external leaders may only create sessions inside allowlisted workspaces below, restricted to maxCreatePreset.',
     createToggleAria: 'Allow creating new sessions',
     badgeDefaultOff: 'Default: OFF',
-    presetLabel: 'Max permission preset for new sessions',
+    presetLabel: 'Default permission limit for new sessions',
     presetCeilingNote: 'Static config ceiling: {ceiling}',
+    presetOption: '{name} ({id})',
+    presetReadOnly: 'Read Only',
+    presetWorkspaceWrite: 'Workspace Write',
+    presetFullAccess: 'Full Access',
+    fullAccessWarning: 'New sessions can modify files outside the workspace and run commands without approval. Existing sessions keep their permissions.',
     sessionsTitle: 'Session access',
     allSessionsTitle: 'Allow all sessions',
     allSessionsOn: 'Enabled',
@@ -116,8 +126,13 @@
     createToggleDesc: '默认关闭（OFF）。开启后，外部主控仅能在下方白名单工作区内创建新会话，并强制受限于最大权限预设上限。',
     createToggleAria: '允许新建会话',
     badgeDefaultOff: '默认关闭',
-    presetLabel: '新建会话最大权限预设上限',
+    presetLabel: '新建会话默认权限上限',
     presetCeilingNote: '静态配置上限：{ceiling}',
+    presetOption: '{name}（{id}）',
+    presetReadOnly: '仅可查看',
+    presetWorkspaceWrite: '工作区内修改',
+    presetFullAccess: '完全权限',
+    fullAccessWarning: '新会话可以修改工作区外的文件，并且无需审批即可执行命令。已有会话的权限保持不变。',
     sessionsTitle: '会话访问权限',
     allSessionsTitle: '允许所有会话',
     allSessionsOn: '已开启',
@@ -175,7 +190,7 @@
 .dshb-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
 .dshb-form{display:flex;gap:8px;flex-wrap:wrap}
 .dshb-input,.dshb-select{height:32px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;min-width:220px;flex:1}
-.dshb-select{flex:0 1 auto;min-width:160px}
+.dshb-select{flex:0 1 auto;min-width:160px;max-width:100%}
 .dshb-button{position:relative;height:30px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer}
 .dshb-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2))}
 .dshb-button:disabled{opacity:.5;cursor:default}
@@ -358,6 +373,10 @@
         ]
 
         const supportsAllSessions = typeof data.allowAllSessions === 'boolean'
+        const presetIds = Object.keys(presetLabels)
+        const ceiling = presetIds.includes(data.maxCreatePresetCeiling) ? data.maxCreatePresetCeiling : 'workspace-write'
+        const ceilingRank = presetIds.indexOf(ceiling)
+        const presetName = id => t('presetOption', { name: t(presetLabels[id]), id })
         const quickSessions = (data.liveSessions || []).filter(s => !s.alreadyAllowed)
         const quickWorkspaces = (data.liveWorkspaces || []).filter(w => !w.alreadyAllowed)
         const duplex = data.duplex || { activeChannels: 0, activeWaiters: 0, activeStreams: 0, pendingReplies: 0, recentEvents: [] }
@@ -446,17 +465,21 @@
                 }),
               })),
             h('div', { className: 'dshb-row' },
-              h('span', { className: 'dshb-muted' },
+              h('label', { className: 'dshb-muted', htmlFor: 'dshb-create-preset' },
                 t('presetLabel'),
-                data.maxCreatePresetCeiling === 'read-only' ? ` (${t('presetCeilingNote', { ceiling: data.maxCreatePresetCeiling })})` : ''),
+                ceiling !== 'danger-full-access' && h('span', { style: { display: 'block' } }, t('presetCeilingNote', { ceiling: presetName(ceiling) }))),
               h('select', {
+                id: 'dshb-create-preset',
                 className: 'dshb-select',
                 value: data.maxCreatePreset || 'workspace-write',
-                disabled: Boolean(pending.preset) || data.maxCreatePresetCeiling === 'read-only',
+                disabled: Boolean(pending.preset) || ceiling === 'read-only',
                 onChange: e => void act('preset', { action: 'setMaxCreatePreset', maxCreatePreset: e.target.value }),
               },
-              h('option', { value: 'read-only' }, 'read-only'),
-              h('option', { value: 'workspace-write', disabled: data.maxCreatePresetCeiling === 'read-only' }, 'workspace-write')))),
+              presetIds.map((id, rank) => h('option', {
+                key: id, value: id, disabled: rank > ceilingRank,
+              }, presetName(id))))),
+            data.maxCreatePreset === 'danger-full-access' &&
+              h('p', { className: 'dshb-alert', role: 'status' }, t('fullAccessWarning'))),
 
           // 3. Session access and saved ID allowlist
           h('section', { className: 'dshb-card' },

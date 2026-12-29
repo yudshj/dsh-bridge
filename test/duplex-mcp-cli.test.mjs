@@ -178,6 +178,20 @@ test('real child-process stdio MCP E2E: initialize -> tools/list (9 tools) -> st
   assert.equal(okCreate.result.isError, false)
   assert.equal(okCreate.result.structuredContent.preset, 'read-only')
   assert.equal(okCreate.result.structuredContent.turn.finalText, 'answer to: created via MCP')
+
+  const schema = listRes.result.tools.find(tool => tool.name === 'dsh_create_session').inputSchema
+  const full = 'danger-full-access'
+  assert.deepEqual(schema.properties.preset.enum, ['read-only', 'workspace-write', full])
+  const fullRequest = { name: 'dsh_create_session', arguments: { workspace: 'ws-1', preset: full } }
+  const deniedFull = await mcp.rpc('tools/call', fullRequest)
+  assert.equal(deniedFull.result.structuredContent.error.code, 'PRESET_NOT_ALLOWED')
+  await postSettingsAction(dsh, { action: 'setMaxCreatePreset', maxCreatePreset: full })
+  const accepted = await mcp.rpc('tools/call', fullRequest)
+  assert.equal(accepted.result.structuredContent.preset, full)
+  const io = captureStreams()
+  const exit = await runCli(['--state-dir', stateDir, '--json', 'create', 'ws-1', '--preset', full], io)
+  assert.equal(exit, 0, io.err())
+  assert.equal(JSON.parse(io.out()).preset, full)
 })
 
 test('Full-Duplex E2E: DSH -> External Leader blocking ask/reply via real MCP child process + deliverToSession RBAC', async (t) => {

@@ -16,7 +16,8 @@
   - **允许所有会话**（`allowAllSessions`，默认关闭）对所有已接入的客户端生效。开启后，DSH 列出的现有和后续主会话都可访问，包含会话事件和双工投递。子智能体不在此开关的授权范围内，归档会话仍受宿主限制。关闭开关立即恢复已保存的白名单，已写入通道的历史消息仍会保留。
   - **仅当** `allowCreateSession === true` 时才在白名单工作区上授予 `session/create`；在设置页关闭该开关时会立即触发 `ctx.remoteAccess.invalidate(...)`，并以 HTTP `403`（`CREATE_SESSION_DISABLED`）拒绝一切 `create_session` 请求。
   - 永不调用 `session/selectModel`（避免篡改本机默认模型）或 `commands/execute`。
-  - 新建会话发送首条提示前强制通过 `ctx.permissionPresets.setPreset` 施加 `maxCreatePreset`（仅允许 `workspace-write` 或 `read-only`）；若宿主不支持 `setPreset` 且默认预设宽于上限（如 `danger-full-access`），则直接拒绝服务。
+  - 在 **外部主控桥接 → 新建会话策略 → 新建会话默认权限上限** 中，可选仅可查看（`read-only`）、工作区内修改（`workspace-write`，初始值）或完全权限（`danger-full-access`）。桥接会在投递首条消息前应用权限，保留已有会话和 DSH 的全局设置。静态配置中显式指定的 `maxCreatePreset` 是设置页也不能突破的上限。
+  - **完全权限**允许新会话修改工作区外的文件，执行命令无需逐次审批。选择此项后，所有接入客户端在白名单工作区新建会话时都默认使用完全权限。单次调用可用 MCP 的 `preset` 或 CLI 的 `--preset` 请求更低权限。客户端请求超出上限时返回 `PRESET_NOT_ALLOWED`。
 - **纯本机私有传输**：
   - 仅监听本机私有 Unix 域套接字 `~/.local/state/dsh-bridge/bridge.sock`（目录权限 `0700`，套接字与文件权限 `0600`），绝不监听 TCP 或 `0.0.0.0`。
   - 使用独立 32 字节 CSPRNG `base64url` Bearer 令牌（保存在 `~/.local/state/dsh-bridge/token`，`0600`）并以 `crypto.timingSafeEqual` 常量时间校验。
@@ -198,7 +199,7 @@ node /path/to/dsh-bridge/bin/dsh-bridge.mjs inbox --channel coord --to dsh --aft
 - `enabled: false`：前往 **DSH 设置 → 外部主控桥接** 打开总开关。
 - `capabilities.missingRequired` 非空（如缺少 `remoteAccess`）：当前 DSH Desktop 版本过旧，尚未导出 `remoteAccess` / `typertGateway` 服务，请升级 DSH Desktop 或使用较新的 DSH 构建。
 - `CREATE_SESSION_DISABLED`（HTTP `403`）：`allowCreateSession` 默认关闭；请在设置页开启「允许新建会话」并将目标工作区加入白名单。
-- `PRESET_UNAVAILABLE`（HTTP `503`）：宿主缺少 `permissionPresets.setPreset` 且当前默认权限预设宽于 `maxCreatePreset`（例如处于 `danger-full-access`）；请先在 DSH 中将新会话默认权限预设调回 `workspace-write` 或 `read-only`。
+- 遇到 `PRESET_UNAVAILABLE` 时，请确认宿主提供目标预设，并支持 `permissionPresets.setPreset`。缺少该接口时，若宿主默认权限超出上限，或选择完全权限但宿主默认权限较低，桥接会拒绝创建会话。
 - **更新插件后**，若设置面板已更新但开关不可用或报 `Unknown action`，在 DSH「插件 → 外部主控桥接 → 设置」中关闭再开启桥接组件。若宿主不支持热加载，请重启 DSH。MCP 代码变更后需在客户端重新加载服务。
 
 ---

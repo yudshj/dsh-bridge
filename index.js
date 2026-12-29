@@ -105,8 +105,8 @@ export const Config = Schema && Schema.object({
     .description('Static allowlist of DSH session IDs (session-...).'),
   allowWorkspaces: Schema.array(Schema.string()).default([])
     .description('Static allowlist of DSH workspace IDs or absolute workspace directory paths.'),
-  maxCreatePreset: Schema.union(['read-only', 'workspace-write']).default('workspace-write')
-    .description('Maximum permission preset ceiling for newly created sessions.'),
+  maxCreatePreset: Schema.union([...ALLOWED_PRESETS])
+    .description('Optional hard limit for new sessions. When omitted, Settings starts at workspace-write and can opt into Full Access.'),
   stateDir: Schema.string().default('~/.local/state/dsh-bridge')
     .description('Private directory (0700) for bridge.sock, token, settings.json, channels/, and status.json.'),
 })
@@ -1494,9 +1494,9 @@ export function apply(ctx, rawConfig) {
         if (!isAllowedPreset(preset)) {
           throw Object.assign(new Error(`"maxCreatePreset" must be one of ${ALLOWED_PRESETS.join(', ')}`), { status: 400 })
         }
-        if (strictestPreset(staticConfig.maxCreatePreset, preset) !== preset) {
+        if (strictestPreset(staticConfig.maxCreatePresetCeiling, preset) !== preset) {
           throw Object.assign(
-            new Error(`Static configuration restricts maxCreatePreset to "${staticConfig.maxCreatePreset}"`),
+            new Error(`Static configuration restricts maxCreatePreset to "${staticConfig.maxCreatePresetCeiling}"`),
             { status: 400 },
           )
         }

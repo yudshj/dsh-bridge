@@ -9,7 +9,7 @@
  *   send <sid> <text> [--mode steer|inject|queue] [--sender <id>] [--as-user] [--request-id <id>] [--wait] [--timeout <sec>]
  *   wait <sid> [--timeout 60] [--after <seq>]
  *   cancel <sid>
- *   create <ws> [text] [--preset <read-only|workspace-write>] [--wait] [--timeout <sec>]
+ *   create <ws> [text] [--preset <read-only|workspace-write|danger-full-access>] [--wait] [--timeout <sec>]
  *   post --channel <ch> --from <peer> --to <peer> [--kind <k>] [--reply-to <id>] [--deliver-session <sid>] [--deliver-mode steer|inject|queue] [--sender <id>] [--as-user] <text>
  *   ask  --channel <ch> --from <peer> --to <peer> [--kind review_request] [--timeout 60] <text>
  *   inbox --channel <ch> [--after <seq>] [--to <peer>] [--wait <sec>] [--limit <n>]
@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createBridgeClient, resolveClientOptions } from '../lib/client.js'
-import { socketPathOf, statusPathOf, tokenPathOf } from '../lib/config.js'
+import { ALLOWED_PRESETS, socketPathOf, statusPathOf, tokenPathOf } from '../lib/config.js'
 
 const USAGE = `Usage: dsh-bridge [--json] [--client <name>] [--state-dir <dir>] [--socket <path>] <command> [options]
 
@@ -32,6 +32,7 @@ Session Control Commands:
   wait <session-id> [--timeout 60]            Wait for a turn to finish or request human input
   cancel <session-id>                         Request turn cancellation for an allowlisted session
   create <workspace> [text] [--preset <p>]    Create a new session (requires allowCreateSession=true in Settings)
+                                              Presets: ${ALLOWED_PRESETS.join(', ')}
 
 Full-Duplex Bus Commands:
   post --channel <ch> --from <peer> --to <peer> [--kind <k>] [--reply-to <id>] [--deliver-session <sid>] [--deliver-mode steer|inject|queue] [--sender <id>] [--as-user] <text>
@@ -264,7 +265,7 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
         }
         const [ws, ...textParts] = pos
         const text = textParts.join(' ')
-        if (!ws) throw new Error('Usage: dsh-bridge create <workspace> <text> [--preset read-only|workspace-write]')
+        if (!ws) throw new Error(`Usage: dsh-bridge create <workspace> [text] [--preset ${ALLOWED_PRESETS.join('|')}]`)
         const res = await bridge.createSession({
           workspace: ws,
           ...(text.trim() ? { text } : {}),

@@ -418,6 +418,72 @@ test('allowCreateSession default-OFF -> live Settings toggle ON -> create_sessio
   )
 })
 
+test('Full Access is applied only to new sessions after the owner opts in', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowCreateSession: true, allowWorkspaces: ['ws-1'] })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  const full = 'danger-full-access'
+  const choose = maxCreatePreset => postSettingsAction(dsh, { action: 'setMaxCreatePreset', maxCreatePreset })
+  const create = (params = {}) => client.createSession({ workspace: 'ws-1', ...params })
+  dsh.presets.defaultPreset = full
+  await assert.rejects(create({ preset: full }), { code: 'PRESET_NOT_ALLOWED', status: 403 })
+  const original = await create()
+  assert.equal(original.preset, 'workspace-write')
+  dsh.presets.defaultPreset = 'workspace-write'
+  const on = await choose(full)
+  assert.equal(on.status, 200)
+  assert.equal(on.body.maxCreatePreset, full)
+  assert.equal(loadSettings(stateDir).maxCreatePreset, full)
+  assert.equal((await client.health()).maxCreatePreset, full)
+  assert.equal((await client.listSessions()).maxCreatePreset, full)
+  await assert.rejects(create({ workspace: 'ws-2' }), { code: 'WORKSPACE_NOT_ALLOWED' })
+  dsh.timeline.length = 0
+  const made = await create({ text: 'check', wait: true })
+  assert.equal(made.preset, full)
+  assert.equal(dsh.sessions.get(made.sessionId).presetAtPrompt, full)
+  assert.deepEqual(dsh.timeline.slice(0, 3), ['create', 'setPreset:danger-full-access', 'agent:steer'])
+  assert.equal(dsh.sessions.get(original.sessionId).preset, 'workspace-write')
+  assert.equal(dsh.presets.defaultPreset, 'workspace-write')
+  for (const preset of ['read-only', 'workspace-write', full]) {
+    assert.equal((await create({ preset })).preset, preset)
+  }
+  assert.equal((await choose('workspace-write')).status, 200)
+  await assert.rejects(create({ preset: full }), { code: 'PRESET_NOT_ALLOWED' })
+  assert.equal(dsh.sessions.get(made.sessionId).preset, full)
+})
+
+test('an explicit workspace-write ceiling blocks the Full Access action and remote requests', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowCreateSession: true, allowWorkspaces: ['ws-1'], maxCreatePreset: 'workspace-write' })
+  const full = 'danger-full-access'
+  const rejected = await postSettingsAction(dsh, { action: 'setMaxCreatePreset', maxCreatePreset: full })
+  assert.equal(rejected.status, 400)
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  await assert.rejects(client.createSession({ workspace: 'ws-1', preset: full }), { code: 'PRESET_NOT_ALLOWED' })
+  assert.equal(dsh.calls.length, 0)
+})
+
+test('Full Access does not silently downgrade when the host cannot apply it', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  delete dsh.permissionPresets.setPreset
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  const full = 'danger-full-access'
+  await plugin.apply(ctx, { stateDir, enabled: true, allowCreateSession: true, allowWorkspaces: ['ws-1'], maxCreatePreset: full })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  await assert.rejects(client.createSession({ workspace: 'ws-1' }), { code: 'PRESET_UNAVAILABLE' })
+  assert.equal(dsh.calls.length, 0)
+  dsh.presets.defaultPreset = full
+  assert.equal((await client.createSession({ workspace: 'ws-1' })).preset, full)
+})
+
 test('create_session fails closed when setPreset is unavailable and host defaultPreset is wider than allowed', async (t) => {
   const stateDir = makeTmpDir(t)
   const dsh = fakeDsh()

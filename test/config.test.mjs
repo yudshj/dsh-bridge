@@ -13,6 +13,7 @@ import {
   rotateToken,
   saveSettings,
   settingsPathOf,
+  strictestPreset,
   tokenPathOf,
   verifyBearerToken,
 } from '../lib/config.js'
@@ -35,7 +36,7 @@ test('resolveConfig enforces fail-closed defaults and strict type checking witho
     [{ enabled: 'true' }, /"enabled" must be true or false/],
     [{ allowAllSessions: 'true' }, /"allowAllSessions" must be true or false/],
     [{ allowCreateSession: 1 }, /"allowCreateSession" must be true or false/],
-    [{ maxCreatePreset: 'danger-full-access' }, /"maxCreatePreset" must be one of read-only, workspace-write/],
+    [{ maxCreatePreset: 'not-a-preset' }, /"maxCreatePreset" must be one of read-only, workspace-write, danger-full-access/],
     [{ allowSessions: secret }, /"allowSessions" must be an array/],
     [{ allowSessions: [secret] }, /allowSessions\[0\] must match session-<id>/],
     [{ allowWorkspaces: ['../relative/path'] }, /allowWorkspaces\[0\] must be a valid workspace ID or absolute path/],
@@ -59,6 +60,27 @@ test('resolveConfig enforces fail-closed defaults and strict type checking witho
   })
   assert.deepEqual(ok.allowSessions, ['session-example-1234'])
   assert.deepEqual(ok.allowWorkspaces, ['ws-alpha', '/tmp/work-dir'])
+})
+
+test('Full Access is opt-in, persists, and cannot override an explicit static limit', (t) => {
+  const dir = makeTmpDir(t)
+  const full = 'danger-full-access'
+  const defaults = resolveConfig()
+  assert.equal(mergeConfig(defaults).maxCreatePreset, 'workspace-write')
+  assert.equal(mergeConfig(defaults).maxCreatePresetCeiling, full)
+  assert.equal(strictestPreset(), 'workspace-write')
+  assert.equal(strictestPreset(full), full)
+  assert.equal(strictestPreset('read-only', full), 'read-only')
+  saveSettings(dir, { maxCreatePreset: full })
+  const saved = loadSettings(dir)
+  assert.equal(saved.maxCreatePreset, full)
+  assert.equal(mergeConfig(defaults, saved).maxCreatePreset, full)
+  assert.equal(mergeConfig(resolveConfig({ maxCreatePreset: full })).maxCreatePreset, full)
+  for (const limit of ['read-only', 'workspace-write']) {
+    const configured = resolveConfig({ maxCreatePreset: limit })
+    assert.equal(mergeConfig(configured, saved).maxCreatePreset, limit)
+    assert.equal(mergeConfig(configured, saved).maxCreatePresetCeiling, limit)
+  }
 })
 
 test('allowAllSessions supports old settings, explicit overrides and strict on-disk validation', (t) => {

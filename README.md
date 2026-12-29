@@ -16,7 +16,8 @@
   - **Allow all sessions** (`allowAllSessions`, off by default) gives every connected client access to current and future top-level sessions listed by DSH, including events and duplex delivery. Subagents receive no extra grants. Host restrictions on archived sessions still apply. Turning this off immediately restores the saved allowlists. Existing channel history remains available.
   - Grants `session/create` **only** while `allowCreateSession === true` on allowlisted workspaces. Toggling `allowCreateSession` OFF in Settings immediately calls `ctx.remoteAccess.invalidate(...)` and rejects `create_session` with HTTP `403` (`CREATE_SESSION_DISABLED`).
   - Never calls `session/selectModel` or `commands/execute`.
-  - Enforces `maxCreatePreset` (`workspace-write` or `read-only`) via `ctx.permissionPresets.setPreset` before sending any prompt to a newly created session (and fails closed if `setPreset` is unavailable while the host `defaultPreset` is wider than allowed).
+  - Under **External Leader Bridge → Session Creation Policy → Default permission limit for new sessions**, choose `read-only`, `workspace-write` (initial value), or **Full Access** (`danger-full-access`). The bridge applies the preset before the first prompt. Existing sessions and the DSH global default keep their settings. An explicit `maxCreatePreset` in the static configuration limits what the settings panel can select.
+  - **Full Access** lets new sessions modify files outside the workspace and run commands without approval. Selecting it makes it the default for all connected clients creating sessions in allowed workspaces. Clients can request lower permissions using MCP `preset` or CLI `--preset`. Requests above the limit return `PRESET_NOT_ALLOWED`.
 - **Private Local Transport Only**:
   - Listens exclusively on a local Unix Domain Socket at `~/.local/state/dsh-bridge/bridge.sock` (directory `0700`, socket `0600`). Never binds TCP or `0.0.0.0`.
   - Authenticated on every request via a 32-byte CSPRNG `base64url` Bearer token stored in `~/.local/state/dsh-bridge/token` (`0600`) and verified with `crypto.timingSafeEqual`.
@@ -198,7 +199,7 @@ DSH Desktop does not persist plugin stdout logs, so `@local/dsh-bridge` atomical
 - `enabled: false`: Open **DSH Settings → External Leader Bridge** and turn on **Enable External Leader Bridge**.
 - `capabilities.missingRequired` non-empty (e.g. `["remoteAccess"]`): Your DSH Desktop build predates the `remoteAccess` / `typertGateway` plugin API; upgrade DSH Desktop or use a newer DSH build.
 - `CREATE_SESSION_DISABLED` (`403`): `allowCreateSession` defaults to `false`; enable **Allow creating new sessions** in Settings and add the target workspace ID to **Allowed Workspaces**.
-- `PRESET_UNAVAILABLE` (`503`): Your DSH host lacks `permissionPresets.setPreset` and its `defaultPreset` is wider than `maxCreatePreset` (e.g. `danger-full-access`). Switch DSH's default permission preset to `workspace-write` or `read-only`.
+- For `PRESET_UNAVAILABLE`, check that DSH provides the selected preset and supports `permissionPresets.setPreset`. Without that method, creation fails if the host default exceeds the limit or if Full Access was selected and the host default is narrower.
 - **After updating the plugin**, if a new switch is unavailable or reports `Unknown action`, toggle the bridge component off and on in **Plugins → External Leader Bridge → Settings**. Restart DSH if the host cannot reload the component. Reconnect the MCP server to pick up changes to its tools.
 
 ---

@@ -250,6 +250,50 @@ function baseView(overrides = {}) {
   }
 }
 
+test('Each preset shows its localized DSH name and the exact ID used by MCP', async () => {
+  const ids = ['read-only', 'workspace-write', 'danger-full-access']
+  for (const [lang, labels] of Object.entries({
+    zh: ['仅可查看（read-only）', '工作区内修改（workspace-write）', '完全权限（danger-full-access）'],
+    en: ['Read Only (read-only)', 'Workspace Write (workspace-write)', 'Full Access (danger-full-access)'],
+  })) {
+    const page = mountSettingsPage({ lang, state: () => baseView({ maxCreatePresetCeiling: ids[2] }) })
+    await page.settle()
+    const options = page.all().find(node => node.props.id === 'dshb-create-preset').children
+    assert.deepEqual(options.map(option => option.props.value), ids)
+    assert.deepEqual(options.map(page.textOf), labels)
+  }
+})
+
+test('New session permissions offer Full Access only when allowed and show its scope', async () => {
+  const full = 'danger-full-access'
+  let view = baseView({ maxCreatePresetCeiling: full })
+  const page = mountSettingsPage({
+    lang: 'zh',
+    state: () => view,
+    action(body) {
+      assert.equal(body.action, 'setMaxCreatePreset')
+      return (view = { ...view, maxCreatePreset: body.maxCreatePreset })
+    },
+  })
+  await page.settle()
+  const select = () => page.all().find(node => node.props.id === 'dshb-create-preset')
+  const option = () => select().children.find(node => node.props.value === full)
+  assert.equal(select().props.value, 'workspace-write')
+  assert.equal(option().props.disabled, false)
+  assert.equal(page.textOf(option()), '完全权限（danger-full-access）')
+  select().props.onChange({ target: { value: full } })
+  await page.settle()
+  assert.equal(select().props.value, full)
+  assert.match(page.text(), /工作区外的文件/)
+  view = baseView({ maxCreatePresetCeiling: 'workspace-write' })
+  await page.tick()
+  assert.equal(option().props.disabled, true)
+  assert.doesNotMatch(page.text(), /工作区外的文件/)
+  view = baseView({ maxCreatePresetCeiling: 'read-only', maxCreatePreset: 'read-only' })
+  await page.tick()
+  assert.equal(select().props.disabled, true)
+})
+
 test('Settings UI (client.js): bilingual key parity, live switches (enabled & allowCreateSession), allowlist controls, and stale-poll immunity', async () => {
   let currentView = baseView()
   let delayedPollResolve = null

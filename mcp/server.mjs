@@ -12,6 +12,7 @@ import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import { createBridgeClient } from '../lib/client.js'
+import { ALLOWED_PRESETS } from '../lib/config.js'
 import { DUPLEX_KINDS } from '../lib/duplex.js'
 
 const SUPPORTED_VERSIONS = ['2025-03-26', '2024-11-05']
@@ -134,7 +135,7 @@ export const TOOLS = Object.freeze([
         mode: { type: 'string', enum: ['steer', 'inject', 'queue'], description: 'Optional delivery mode for the initial message (default "steer")' },
         sender: { type: 'string', description: 'Optional sender attribution ID (defaults to external:<client>)' },
         asUser: { type: 'boolean', description: 'Optional escape hatch (default false) to send initial prompt via session/prompt RPC' },
-        preset: { type: 'string', enum: ['read-only', 'workspace-write'], description: 'Optional permission preset (must not exceed maxCreatePreset)' },
+        preset: { type: 'string', enum: [...ALLOWED_PRESETS], description: 'Optional preset up to the bridge limit. Full Access (danger-full-access) requires explicit enablement in DSH settings.' },
         requestId: { type: 'string', description: 'Optional idempotency key for the initial prompt' },
         wait: { type: 'boolean', description: 'If true and text is provided, wait for the initial turn to finish' },
         timeoutMs: { type: 'integer', minimum: 1, maximum: 300000, description: 'Wait timeout in ms when wait is true' },
