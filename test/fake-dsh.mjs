@@ -143,6 +143,15 @@ export function fakeDsh({
     archivedSessionIds,
   }
 
+  const llm = {
+    models: ['deepseek/deepseek-reasoner', 'hf-claude/org/claude'],
+    async isModelInCatalog(provider, model) { return llm.models.includes(`${provider}/${model}`) },
+    async resolveCallConfig(config) {
+      if (config.reasoningEffort === 'unsupported') throw new Error('unsupported reasoning effort')
+      return config
+    },
+  }
+
   const workspaceController = {
     async list() {
       return { items: workspaceObjs.map(w => ({ workspaceId: w.id, name: w.name, path: w.path })) }
@@ -287,6 +296,12 @@ export function fakeDsh({
 
     s.agent = {
       id: s.id,
+      model: {
+        select(selection) {
+          timeline.push(`model:${selection.provider}/${selection.model}${selection.reasoningEffort ? ':' + selection.reasoningEffort : ''}`)
+          s.projections.modelSelection = { next: { ...selection } }
+        },
+      },
       steer(message) {
         admitAgentMessage('steer', message, 'next-step', true)
       },
@@ -565,6 +580,7 @@ export function fakeDsh({
     sessionProjections,
     workspaceController,
     workspaceRegistry,
+    llm,
     archivedSessionIds,
     presets,
     presetCalls,
@@ -608,6 +624,7 @@ export function fakeCordisCtx(dsh, { omit = [] } = {}) {
     sessionProjections: dsh.sessionProjections,
     workspaceController: dsh.workspaceController,
     workspaceRegistry: dsh.workspaceRegistry,
+    llm: dsh.llm,
   }
   for (const key of omit) delete services[key]
 

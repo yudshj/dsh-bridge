@@ -15,7 +15,7 @@
   - Grants **only** `session/prompt`, `session/state`, `session/wait`, and `session/cancel` on authorized sessions. By default the bridge uses `allowSessions` and `allowWorkspaces`.
   - **Allow all sessions** (`allowAllSessions`, off by default) gives every connected client access to current and future top-level sessions listed by DSH, including events and duplex delivery. Subagents receive no extra grants. Host restrictions on archived sessions still apply. Turning this off immediately restores the saved allowlists. Existing channel history remains available.
   - Grants `session/create` **only** while `allowCreateSession === true` on allowlisted workspaces. Toggling `allowCreateSession` OFF in Settings immediately calls `ctx.remoteAccess.invalidate(...)` and rejects `create_session` with HTTP `403` (`CREATE_SESSION_DISABLED`).
-  - Never calls `session/selectModel` or `commands/execute`.
+  - Never calls `session/selectModel` (it would also change your default model) or `commands/execute`. A `model` requested for a new session is recorded in that session only.
   - Under **External Leader Bridge → Session Creation Policy → Default permission limit for new sessions**, choose `read-only`, `workspace-write` (initial value), or **Full Access** (`danger-full-access`). The bridge applies the preset before the first prompt. Existing sessions and the DSH global default keep their settings. An explicit `maxCreatePreset` in the static configuration limits what the settings panel can select.
   - **Full Access** lets new sessions modify files outside the workspace and run commands without approval. Selecting it makes it the default for all connected clients creating sessions in allowed workspaces. Clients can request lower permissions using MCP `preset` or CLI `--preset`. Requests above the limit return `PRESET_NOT_ALLOWED`.
 - **Private Local Transport Only**:
@@ -138,7 +138,7 @@ If Codex cannot find Node, set `command` to the absolute path printed by `comman
 | `dsh_send_prompt` | Deliver an external agent message into an allowlisted session via DSH native `agent-message` (`form: "relay"`) attribution (`mode`: `"steer"` [default], `"inject"` [passive non-waking], or `"queue"`; optional `sender`, `asUser`, idempotent `requestId`, `wait: true`) |
 | `dsh_wait_turn` | Wait until a turn finishes (`idle`), blocks on human approval/question (`input-required`), or times out |
 | `dsh_cancel_turn` | Request cancellation of an active turn |
-| `dsh_create_session` | Create a new session in an allowlisted workspace (requires `allowCreateSession: true`; enforces `maxCreatePreset`) |
+| `dsh_create_session` | Create a new session in an allowlisted workspace (requires `allowCreateSession: true`; enforces `maxCreatePreset`); `model` optionally selects that session's model as `provider/model[:effort]` |
 | `dsh_duplex_post` | Post a message onto a duplex channel (`<stateDir>/channels/<ch>.jsonl`), optionally delivering to an allowlisted session (`deliver_to_session: true`, `deliver_mode: "steer" \| "inject" \| "queue"`, `sender`, `as_user`) or blocking for a reply (`await_reply: true`) |
 | `dsh_duplex_read` | Non-blocking read of channel messages after `after_seq` (with optional `to_filter`) |
 | `dsh_duplex_wait` | Zero-polling reactive long-poll on a channel—wakes the millisecond a matching message or DSH session event lands |
@@ -185,7 +185,7 @@ node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "Run full bench af
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "Explicit user prompt" --as-user --mode steer    # optional user-prompt RPC escape hatch
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs wait session-<id> --timeout 60
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs cancel session-<id>
-node /path/to/dsh-bridge/bin/dsh-bridge.mjs create <workspace-id> "Audit recent commits"
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs create <workspace-id> "Audit recent commits" --model <provider/model[:effort]>
 
 # Full-duplex bus
 node /path/to/dsh-bridge/bin/dsh-bridge.mjs post --channel coord --from dsh --to codex --kind status "Build green"

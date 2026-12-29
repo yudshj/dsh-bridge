@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { createBridgeClient } from '../lib/client.js'
 import { ALLOWED_PRESETS } from '../lib/config.js'
 import { DUPLEX_KINDS } from '../lib/duplex.js'
+import { isMainModule } from '../lib/main-module.js'
 
 const SUPPORTED_VERSIONS = ['2025-03-26', '2024-11-05']
 const PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -136,6 +137,7 @@ export const TOOLS = Object.freeze([
         sender: { type: 'string', description: 'Optional sender attribution ID (defaults to external:<client>)' },
         asUser: { type: 'boolean', description: 'Optional escape hatch (default false) to send initial prompt via session/prompt RPC' },
         preset: { type: 'string', enum: [...ALLOWED_PRESETS], description: 'Optional preset up to the bridge limit. Full Access (danger-full-access) requires explicit enablement in DSH settings.' },
+        model: { type: 'string', description: 'Optional model for this session only, as provider/model or provider/model:effort (the format dsh_list_sessions reports). The DSH default model does not change.' },
         requestId: { type: 'string', description: 'Optional idempotency key for the initial prompt' },
         wait: { type: 'boolean', description: 'If true and text is provided, wait for the initial turn to finish' },
         timeoutMs: { type: 'integer', minimum: 1, maximum: 300000, description: 'Wait timeout in ms when wait is true' },
@@ -320,6 +322,7 @@ async function executeToolCall(bridge, name, args = {}, signal) {
         ...(args.sender !== undefined ? { sender: args.sender } : {}),
         ...(args.asUser !== undefined ? { asUser: args.asUser } : {}),
         ...(args.preset !== undefined ? { preset: args.preset } : {}),
+        ...(args.model !== undefined ? { model: args.model } : {}),
         ...(args.requestId !== undefined ? { requestId: args.requestId } : {}),
         ...(args.wait === true ? { wait: true } : {}),
         ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
@@ -561,6 +564,6 @@ export function startMcpServer({ argv = process.argv.slice(2), env = process.env
   return { bridge }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   startMcpServer()
 }
