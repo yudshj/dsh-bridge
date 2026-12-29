@@ -26,7 +26,7 @@
 
 ## 2. Installation
 
-Replace `/path/to/dsh-bridge` with the absolute path of your clone throughout this document **and in `antigravity-plugin/mcp_config.json`**.
+Use the absolute path of your clone in place of `/path/to/dsh-bridge` when running the examples.
 
 ### A. DSH Desktop (`--profile desktop`)
 
@@ -78,11 +78,12 @@ The stdio MCP server (`mcp/server.mjs`) automatically reads `~/.local/state/dsh-
 
 **Option 1 — Native Antigravity Plugins Manager (Recommended)**:
 
-Link the bundled `antigravity-plugin/` directory (which packages `plugin.json`, `mcp_config.json`, `assets/logo.svg`, and the `dsh-bridge` skill) so **DSH Bridge** can be toggled directly in Antigravity's Plugins Manager:
+From the project root, generate the local configuration and link the plugin. The setup command fills in the absolute server path from [the sample](antigravity-plugin/mcp_config.json.sample) and preserves an existing `antigravity-plugin/mcp_config.json`. Git and npm packages exclude this local file. If you prefer manual setup, copy the sample to that filename and edit the server path in the copy.
 
 ```bash
+npm run setup:antigravity
 mkdir -p ~/.gemini/config/plugins
-ln -s /path/to/dsh-bridge/antigravity-plugin ~/.gemini/config/plugins/dsh-bridge
+ln -s "$PWD/antigravity-plugin" ~/.gemini/config/plugins/dsh-bridge
 ```
 
 **Option 2 — Manual `~/.gemini/config/mcp_config.json`**:

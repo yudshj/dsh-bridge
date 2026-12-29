@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
@@ -181,12 +182,12 @@ test('package manifests, cordis.patch.yml, bilingual READMEs, and Antigravity pl
   const logoSvg = fs.readFileSync(path.join(agyDir, pluginJson.logo), 'utf8')
   assert.match(logoSvg, /<svg[^>]+viewBox="0 0 128 128"/)
 
-  const mcpConfig = JSON.parse(fs.readFileSync(path.join(agyDir, 'mcp_config.json'), 'utf8'))
+  const mcpConfig = JSON.parse(fs.readFileSync(path.join(agyDir, 'mcp_config.json.sample'), 'utf8'))
   assert.deepEqual(Object.keys(mcpConfig), ['mcpServers'])
   assert.deepEqual(Object.keys(mcpConfig.mcpServers), ['dsh-bridge'])
   assert.equal(mcpConfig.mcpServers['dsh-bridge'].command, 'node')
   const [serverPath, ...serverArgs] = mcpConfig.mcpServers['dsh-bridge'].args
-  assert.ok(path.isAbsolute(serverPath) && serverPath.endsWith('/mcp/server.mjs'), 'absolute path to mcp/server.mjs')
+  assert.equal(serverPath, '/path/to/dsh-bridge/mcp/server.mjs')
   assert.deepEqual(serverArgs, ['--client', 'antigravity'])
   assert.equal(mcpConfig.mcpServers['dsh-bridge'].env, undefined, 'never embeds inline secrets')
 
@@ -195,4 +196,24 @@ test('package manifests, cordis.patch.yml, bilingual READMEs, and Antigravity pl
   for (const tool of TOOLS) {
     assert.ok(skillMd.includes(tool.name), `SKILL.md documents ${tool.name}`)
   }
+})
+
+test('Antigravity setup resolves the clone path and never overwrites a local configuration', t => {
+  const dir = path.join(fs.realpathSync(makeTmpDir(t)), 'bridge with spaces')
+  const script = 'bin/setup-antigravity.mjs'
+  const sample = 'antigravity-plugin/mcp_config.json.sample'
+  for (const file of [script, sample]) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    fs.copyFileSync(path.join(ROOT_DIR, file), path.join(dir, file))
+  }
+  const run = () => execFileSync(process.execPath, [path.join(dir, script)])
+  const target = path.join(dir, 'antigravity-plugin/mcp_config.json')
+  run()
+  const local = JSON.parse(fs.readFileSync(target, 'utf8'))
+  assert.deepEqual(local.mcpServers['dsh-bridge'].args, [path.join(dir, 'mcp/server.mjs'), '--client', 'antigravity'])
+  if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o777, 0o600)
+  fs.writeFileSync(target, '{"custom":true}')
+  run()
+  assert.equal(fs.readFileSync(target, 'utf8'), '{"custom":true}')
+  assert.deepEqual(fs.readFileSync(path.join(dir, sample)), fs.readFileSync(path.join(ROOT_DIR, sample)))
 })

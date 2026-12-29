@@ -213,6 +213,8 @@
   function buildSnippets(setup = {}) {
     const mcpPath = setup.mcpServerPath || '/path/to/dsh-bridge/mcp/server.mjs'
     const pluginDir = mcpPath.replace(/[\\/]mcp[\\/]server\.mjs$/, '/antigravity-plugin')
+    const setupPath = mcpPath.replace(/[\\/]mcp[\\/]server\.mjs$/, '/bin/setup-antigravity.mjs')
+    const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'"
     const envBlock = setup.customStateDir ? `,\n      "env": { "DSH_BRIDGE_STATE_DIR": ${JSON.stringify(setup.customStateDir)} }` : ''
     const envPrefix = setup.customStateDir ? `DSH_BRIDGE_STATE_DIR=${JSON.stringify(setup.customStateDir)} ` : ''
     const tomlEnv = setup.customStateDir ? `\nenv = { DSH_BRIDGE_STATE_DIR = ${JSON.stringify(setup.customStateDir)} }` : ''
@@ -220,7 +222,7 @@
       {
         id: 'antigravity-plugin',
         label: 'Antigravity Plugins Manager (Recommended)',
-        code: `ln -s ${pluginDir} ~/.gemini/config/plugins/dsh-bridge`,
+        code: `node ${shellQuote(setupPath)} && mkdir -p ~/.gemini/config/plugins && ln -s ${shellQuote(pluginDir)} ~/.gemini/config/plugins/dsh-bridge`,
       },
       {
         id: 'antigravity',

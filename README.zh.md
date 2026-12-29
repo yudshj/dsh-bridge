@@ -26,7 +26,7 @@
 
 ## 2. 安装指南
 
-请将本文档**以及 `antigravity-plugin/mcp_config.json`** 中的 `/path/to/dsh-bridge` 替换为你本地仓库的绝对路径。
+运行示例时，请将 `/path/to/dsh-bridge` 换成本地仓库的绝对路径。
 
 ### A. DSH Desktop（`--profile desktop`）
 
@@ -78,11 +78,12 @@ dsh plugin --profile web add link:/path/to/dsh-bridge
 
 **方式一：原生 Antigravity 插件管理器（推荐）**：
 
-将仓库自带的 `antigravity-plugin/` 目录（内含 `plugin.json`、`mcp_config.json`、`assets/logo.svg` 与 `dsh-bridge` 技能指南）软链接到全局插件目录，即可直接在 Antigravity **Plugins Manager** 中随时开关 **DSH Bridge**：
+在仓库根目录运行以下命令，生成本机配置并链接插件。安装脚本从[配置模板](antigravity-plugin/mcp_config.json.sample)生成 `antigravity-plugin/mcp_config.json`，自动填入本机服务路径，保留已有配置。Git 和 npm 打包均排除此文件。也可手动将模板复制到同目录，去掉 `.sample` 后缀，再修改副本中的服务路径。
 
 ```bash
+npm run setup:antigravity
 mkdir -p ~/.gemini/config/plugins
-ln -s /path/to/dsh-bridge/antigravity-plugin ~/.gemini/config/plugins/dsh-bridge
+ln -s "$PWD/antigravity-plugin" ~/.gemini/config/plugins/dsh-bridge
 ```
 
 **方式二：手动配置 `~/.gemini/config/mcp_config.json`**：

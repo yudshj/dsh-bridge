@@ -22,7 +22,11 @@
     "lib",
     "mcp",
     "bin",
-    "antigravity-plugin",
+    "antigravity-plugin/README.md",
+    "antigravity-plugin/plugin.json",
+    "antigravity-plugin/mcp_config.json.sample",
+    "antigravity-plugin/assets",
+    "antigravity-plugin/skills",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -30,6 +34,7 @@
     "README.zh.md"
   ],
   "scripts": {
+    "setup:antigravity": "node bin/setup-antigravity.mjs",
     "check": "node --check index.js && node --check client.js && for f in lib/*.js mcp/*.mjs bin/*.mjs test/*.mjs; do node --check \"$f\"; done",
     "test": "node --test test/*.test.mjs"
   },

@@ -303,7 +303,8 @@ test('Settings UI (client.js): bilingual key parity, live switches (enabled & al
   assert.match(txt, /dsh-worker → antigravity/)
   assert.match(txt, /claude mcp add dsh-bridge/)
   assert.match(txt, /\[mcp_servers\.dsh_bridge\]/)
-  assert.match(txt, /ln -s \/path\/to\/dsh-bridge\/antigravity-plugin/)
+  assert.ok(txt.includes("node '/path/to/dsh-bridge/bin/setup-antigravity.mjs'"))
+  assert.ok(txt.includes("ln -s '/path/to/dsh-bridge/antigravity-plugin'"))
   assert.doesNotMatch(txt, /DSH_BRIDGE_TOKEN=/, 'never prints raw token in setup snippets')
 
   // Only the UI-sourced session has a Remove button (1 Remove button, not 2!)

@@ -12,3 +12,6 @@ status.json
 created-sessions.json
 channels/
 .dsh/
+
+# Local Antigravity settings contain machine-specific paths and may include secrets.
+/antigravity-plugin/mcp_config.json
