@@ -23,6 +23,7 @@ const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 test('resolveConfig enforces fail-closed defaults and strict type checking without echoing values', () => {
   const def = resolveConfig({})
   assert.equal(def.enabled, false)
+  assert.equal(def.allowAllSessions, false)
   assert.equal(def.allowCreateSession, false)
   assert.equal(def.maxCreatePreset, 'workspace-write')
   assert.deepEqual(def.allowSessions, [])
@@ -31,6 +32,7 @@ test('resolveConfig enforces fail-closed defaults and strict type checking witho
   const secret = 'sensitive-secret-value-do-not-echo'
   for (const [bad, pattern] of [
     [{ enabled: 'true' }, /"enabled" must be true or false/],
+    [{ allowAllSessions: 'true' }, /"allowAllSessions" must be true or false/],
     [{ allowCreateSession: 1 }, /"allowCreateSession" must be true or false/],
     [{ maxCreatePreset: 'danger-full-access' }, /"maxCreatePreset" must be one of read-only, workspace-write/],
     [{ allowSessions: secret }, /"allowSessions" must be an array/],
@@ -56,6 +58,22 @@ test('resolveConfig enforces fail-closed defaults and strict type checking witho
   })
   assert.deepEqual(ok.allowSessions, ['session-example-1234'])
   assert.deepEqual(ok.allowWorkspaces, ['ws-alpha', '/tmp/work-dir'])
+})
+
+test('allowAllSessions supports old settings, explicit overrides and strict on-disk validation', (t) => {
+  const dir = makeTmpDir(t)
+  const config = resolveConfig({ allowAllSessions: true })
+  fs.writeFileSync(settingsPathOf(dir), '{"version":1,"enabled":true}', { mode: 0o600 })
+  const old = loadSettings(dir)
+  assert.equal(old.allowAllSessions, null)
+  assert.equal(mergeConfig(config, old).allowAllSessions, true)
+  assert.equal(mergeConfig(config, old).allowAllSessionsSource, 'config')
+  saveSettings(dir, { ...old, allowAllSessions: false })
+  const merged = mergeConfig(config, loadSettings(dir))
+  assert.equal(merged.allowAllSessions, false)
+  assert.equal(merged.allowAllSessionsSource, 'ui')
+  fs.writeFileSync(settingsPathOf(dir), '{"version":1,"allowAllSessions":"true"}')
+  assert.throws(() => loadSettings(dir), /"allowAllSessions" in settings.json must be boolean/)
 })
 
 test('settings.json persistence, 0600/0700 permissions, static vs UI merge, and token rotation', (t) => {
@@ -135,6 +153,7 @@ test('settings.json persistence, 0600/0700 permissions, static vs UI merge, and 
 test('package manifests, cordis.patch.yml, bilingual READMEs, and Antigravity plugin bundle meet strict schema', () => {
   const cordisPatch = fs.readFileSync(path.join(ROOT_DIR, 'cordis.patch.yml'), 'utf8')
   assert.match(cordisPatch, /enabled:\s*false/)
+  assert.match(cordisPatch, /allowAllSessions:\s*false/)
   assert.match(cordisPatch, /allowCreateSession:\s*false/)
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))

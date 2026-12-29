@@ -38,10 +38,13 @@ function parseCliArgs(argv) {
 export const TOOLS = Object.freeze([
   {
     name: 'dsh_list_sessions',
-    description: 'List allowlisted DSH sessions visible to this external leader, including running/waiting state, title, workspace, and model metadata.',
+    description: 'List accessible DSH sessions, newest first. With Allow all sessions on, use limit and offset to page through large directories. Omit both for the full list.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 500, description: 'Sessions per page (try 20)' },
+        offset: { type: 'integer', minimum: 0, description: 'Start at this zero-based offset, or use the previous nextOffset' },
+      },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -236,8 +239,20 @@ async function executeToolCall(bridge, name, args = {}, signal) {
   }
 
   switch (name) {
-    case 'dsh_list_sessions':
-      return await bridge.listSessions({}, { signal })
+    case 'dsh_list_sessions': {
+      const { limit, offset = 0 } = args
+      if (!Number.isSafeInteger(offset) || offset < 0 ||
+          (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 500))) {
+        const err = new Error('Expected a non-negative integer offset and a limit between 1 and 500')
+        err.rpcCode = -32602
+        throw err
+      }
+      const result = await bridge.listSessions({}, { signal })
+      const total = result.sessions.length
+      const sessions = result.sessions.slice(offset, limit === undefined ? undefined : offset + limit)
+      const next = offset + sessions.length
+      return { ...result, sessions, total, nextOffset: next < total ? next : null }
+    }
 
     case 'dsh_session_status': {
       if (typeof args.sessionId !== 'string' || !args.sessionId.trim()) {
@@ -436,7 +451,7 @@ export function startMcpServer({ argv = process.argv.slice(2), env = process.env
             name: '@local/dsh-bridge',
             version: VERSION,
           },
-          instructions: 'Sanctioned local DSH External Leader bridge & full-duplex bus. Use dsh_list_sessions / dsh_session_status to inspect allowlisted sessions, dsh_send_prompt + dsh_wait_turn to drive turns, and dsh_duplex_{post,read,wait} for bidirectional messaging and reactive session events.',
+          instructions: 'Use dsh_list_sessions with limit 20 to find DSH sessions. Use dsh_send_prompt and dsh_wait_turn for turns. For duplex messaging, listen with dsh_duplex_wait and reply using dsh_duplex_post with in_reply_to set to the incoming message ID. Keep the listener active while an outbound request is pending. If tools run sequentially, post without await_reply and process incoming messages with wait.',
         },
       }
     }

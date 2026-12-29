@@ -196,13 +196,15 @@ function baseView(overrides = {}) {
   return {
     name: '@local/dsh-bridge',
     version: '0.1.0',
-    stateDir: '/Users/tester/.local/state/dsh-bridge',
-    socketPath: '/Users/tester/.local/state/dsh-bridge/bridge.sock',
+    stateDir: '/path/to/state/dsh-bridge',
+    socketPath: '/path/to/state/dsh-bridge/bridge.sock',
     enabled: true,
     enabledSource: 'ui',
     active: true,
     listening: true,
     reason: null,
+    allowAllSessions: false,
+    allowAllSessionsSource: 'config',
     allowCreateSession: false,
     allowCreateSessionSource: 'config',
     maxCreatePreset: 'workspace-write',
@@ -268,6 +270,8 @@ test('Settings UI (client.js): bilingual key parity, live switches (enabled & al
           allowCreateSession: body.allowCreateSession,
           allowCreateSessionSource: 'ui',
         })
+      } else if (body.action === 'setAllowAllSessions') {
+        currentView = { ...currentView, allowAllSessions: body.allowAllSessions, allowAllSessionsSource: 'ui' }
       } else if (body.action === 'setEnabled') {
         currentView = baseView({ enabled: body.enabled, listening: body.enabled })
       } else if (body.action === 'addSession') {
@@ -289,6 +293,7 @@ test('Settings UI (client.js): bilingual key parity, live switches (enabled & al
 
   // 2. Initial render: master enabled ON, allowCreateSession OFF by default, static vs UI badges, duplex metadata, snippets
   assert.equal(page.switchByName('enabled').props['aria-checked'], true)
+  assert.equal(page.switchByName('allowAllSessions').props['aria-checked'], false)
   assert.equal(page.switchByName('allowCreateSession').props['aria-checked'], false)
   const txt = page.text()
   assert.match(txt, /Default: OFF/)
@@ -314,6 +319,15 @@ test('Settings UI (client.js): bilingual key parity, live switches (enabled & al
   await page.settle()
   assert.equal(page.switchByName('allowCreateSession').props['aria-checked'], true, 'stale poll was dropped')
 
+  page.switchByName('allowAllSessions').props.onClick()
+  await page.settle()
+  assert.equal(page.switchByName('allowAllSessions').props['aria-checked'], true)
+  assert.match(page.text(), /All top-level sessions are accessible/)
+  page.switchByName('allowAllSessions').props.onClick()
+  await page.settle()
+  assert.equal(page.switchByName('allowAllSessions').props['aria-checked'], false)
+  assert.equal(page.switchByName('allowCreateSession').props['aria-checked'], true)
+
   // 4. Quick-add live session button & token rotation
   page.button('Allow').props.onClick()
   await page.settle()
@@ -328,5 +342,11 @@ test('Settings UI (client.js): bilingual key parity, live switches (enabled & al
   await zhPage.settle()
   assert.match(zhPage.text(), /外部主控桥接/)
   assert.match(zhPage.text(), /允许新建会话/)
+  assert.equal(zhPage.switchByName('allowAllSessions').props['aria-label'], '允许所有会话')
   assert.match(zhPage.text(), /默认关闭/)
+
+  const legacy = mountSettingsPage({ lang: 'en', state: () => baseView({ allowAllSessions: undefined }) })
+  await legacy.settle()
+  assert.equal(legacy.switchByName('allowAllSessions').props.disabled, true)
+  assert.match(legacy.text(), /Reload the bridge component/)
 })

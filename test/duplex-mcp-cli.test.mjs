@@ -325,6 +325,54 @@ test('Full-Duplex E2E: DSH -> External Leader blocking ask/reply via real MCP ch
   await mcp.rpc('tools/call', { name: 'dsh_wait_turn', arguments: { sessionId: 'session-duplex-ok', timeoutMs: 5000 } })
 })
 
+test('Codex and DSH can each reply while their own request is outstanding on the same channel', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowAllSessions: true, allowCreateSession: true })
+  assert.equal((await postSettingsAction(dsh, { action: 'addWorkspace', workspace: 'ws-1' })).status, 200)
+  const mcp = spawnMcpHarness(t, { stateDir, client: 'codex' })
+  const call = async (name, args) => {
+    const res = await mcp.rpc('tools/call', { name, arguments: args })
+    assert.equal(res.result.isError, false)
+    return res.result.structuredContent
+  }
+  const { sessionId } = await call('dsh_create_session', { workspace: 'ws-1' })
+  assert.equal((await postSettingsAction(dsh, { action: 'removeWorkspace', workspace: 'ws-1' })).status, 200)
+  dsh.seedSession('session-second')
+  const first = await call('dsh_list_sessions', { limit: 1 })
+  assert.equal(first.allowAllSessions, true)
+  assert.equal(first.total, 2)
+  assert.equal(first.nextOffset, 1)
+  const second = await call('dsh_list_sessions', { limit: 1, offset: first.nextOffset })
+  assert.equal(second.nextOffset, null)
+  assert.deepEqual([...first.sessions, ...second.sessions].map(s => s.sessionId).sort(), [sessionId, 'session-second'].sort())
+  assert.equal((await call('dsh_session_status', { sessionId })).allowReason, 'allowAllSessions')
+
+  const worker = createBridgeClient({ stateDir, client: 'dsh-test' })
+  const channel = 'codex-duplex'
+  const inbox = call('dsh_duplex_wait', { channel, to_filter: 'codex', timeout_ms: 3000 })
+  const outbound = call('dsh_duplex_post', {
+    channel, to: 'dsh-test', text: 'ping', deliver_to_session: true, session_id: sessionId,
+    await_reply: true, timeout_ms: 5000,
+  })
+  const [ping] = (await worker.duplexWait({ channel, to: 'dsh-test', timeoutMs: 3000 })).messages
+  assert.equal(ping.from, 'codex')
+  const reverse = worker.duplexPost({ channel, to: 'codex', text: 'challenge', awaitReply: true, timeoutMs: 3000 })
+  const [question] = (await inbox).messages
+  assert.equal(question.from, 'dsh-test')
+  await call('dsh_duplex_post', { channel, to: question.from, in_reply_to: question.id, text: 'ack' })
+  const { reply } = await reverse
+  assert.equal(reply.inReplyTo, question.id)
+  await worker.duplexPost({ channel, to: ping.from, inReplyTo: ping.id, text: 'pong-' + reply.text })
+  const result = await outbound
+  assert.equal(result.delivery.delivery, 'agent-message')
+  assert.equal(result.reply.inReplyTo, ping.id)
+  assert.equal(result.reply.text, 'pong-ack')
+  assert.equal(result.reply.seq, 4)
+})
+
 test('SSE /v1/duplex/stream & auto-emitted DSH session lifecycle events (session_waiting_input, session_error, session_idle)', async (t) => {
   const stateDir = makeTmpDir(t)
   const dsh = fakeDsh()

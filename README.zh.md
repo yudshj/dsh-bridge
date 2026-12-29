@@ -12,7 +12,8 @@
 - **官方受控 DSH RBAC（`ctx.remoteAccess`）**：
   - 绝不读取 `~/.dsh/.credentials.yaml`，绝不伪造浏览器登录 Cookie，也绝不回退到 `owner` 身份。
   - 按客户端名称（`^[a-z0-9._-]{1,32}$`，如 `antigravity`、`claude-code`、`codex`）通过 `ctx.connection.createPeer({ principal: { kind: 'external-leader', client }, interactions: 'none' })` 创建隔离的非 owner Peer（无法代答本机用户的审批弹窗）。
-  - 对白名单会话（`allowSessions` 或归属于 `allowWorkspaces` 的会话）**仅授予** `session/prompt`、`session/state`、`session/wait` 与 `session/cancel` 四项能力。
+  - 会话访问权限仅包括 `session/prompt`、`session/state`、`session/wait` 与 `session/cancel`。默认按会话 ID（`allowSessions`）和工作区（`allowWorkspaces`）放行。
+  - **允许所有会话**（`allowAllSessions`，默认关闭）对所有已接入的客户端生效。开启后，DSH 列出的现有和后续主会话都可访问，包含会话事件和双工投递。子智能体不在此开关的授权范围内，归档会话仍受宿主限制。关闭开关立即恢复已保存的白名单，已写入通道的历史消息仍会保留。
   - **仅当** `allowCreateSession === true` 时才在白名单工作区上授予 `session/create`；在设置页关闭该开关时会立即触发 `ctx.remoteAccess.invalidate(...)`，并以 HTTP `403`（`CREATE_SESSION_DISABLED`）拒绝一切 `create_session` 请求。
   - 永不调用 `session/selectModel`（避免篡改本机默认模型）或 `commands/execute`。
   - 新建会话发送首条提示前强制通过 `ctx.permissionPresets.setPreset` 施加 `maxCreatePreset`（仅允许 `workspace-write` 或 `read-only`）；若宿主不支持 `setPreset` 且默认预设宽于上限（如 `danger-full-access`），则直接拒绝服务。
@@ -43,13 +44,15 @@
          name: '@local/dsh-bridge'
          config:
            enabled: false
+           allowAllSessions: false
            allowCreateSession: false
    ```
 
 2. **重启一次 DSH Desktop** 以加载 `@local/dsh-bridge`。
 3. 打开 **DSH 设置 → 外部主控桥接（External Leader Bridge）**：
    - 打开总开关 **启用外部主控桥接**。
-   - 在「允许的会话 ID 白名单」中通过「快捷添加当前活跃的 DSH 会话」一键放行目标会话（如 `session-<id>`），或添加工作区白名单。
+   - 在「会话访问权限」中按会话 ID 或工作区放行，也可以打开「允许所有会话」。设置页保存的开关值优先于静态配置。
+   - 新建会话另需开启「允许新建会话」并放行目标工作区。桌面端可从「快捷添加已识别工作区」选择工作区，调用时传工作区 ID 或已映射的绝对路径。
    - 除非明确需要由外部主控创建新会话，否则保持 **允许新建会话（`create_session`）** 为默认的关闭状态（OFF）。
 
 ### B. DSH Web（`--profile web`）
@@ -111,7 +114,12 @@ claude mcp add dsh-bridge -- node /path/to/dsh-bridge/mcp/server.mjs --client cl
 [mcp_servers.dsh_bridge]
 command = "node"
 args = ["/path/to/dsh-bridge/mcp/server.mjs", "--client", "codex"]
+tool_timeout_sec = 320
 ```
+
+若 Codex 找不到 `node`，将 `command` 改为 `command -v node` 输出的绝对路径。用 `codex mcp get dsh_bridge` 核对配置。320 秒的工具超时覆盖最长 300 秒的 `dsh_wait_turn`。
+
+**双工通信**需要 Codex 侧有活跃的接收端。在同一通道并发调用 `dsh_duplex_wait(to_filter="codex")` 和 `dsh_duplex_post(await_reply=true)`。当 DSH 反向发起 `ask` 时，用 `dsh_duplex_post` 将 `to` 设为来信的 `from`，将 `in_reply_to` 设为来信的 `id`。DSH 再用 `post --reply-to` 回答原请求。若客户端只能串行调用工具，发送时省略 `await_reply`，按 `seq` 顺序接收和处理消息。消息总线不会自行唤醒空闲的 Codex 对话。
 
 *（MCP 与 CLI 均支持可选环境变量覆盖：`DSH_BRIDGE_STATE_DIR`、`DSH_BRIDGE_SOCKET`、`DSH_BRIDGE_TOKEN`、`DSH_BRIDGE_CLIENT`。）*
 
@@ -123,7 +131,7 @@ args = ["/path/to/dsh-bridge/mcp/server.mjs", "--client", "codex"]
 
 | 工具名 | 说明 |
 |---|---|
-| `dsh_list_sessions` | 列出当前白名单内的 DSH 会话及其运行态、等待人工输入态、模型与工作区信息 |
+| `dsh_list_sessions` | 按最近更新时间列出可访问的会话。可传 `limit: 20`，再用返回的 `nextOffset` 作为下一页的 `offset`。省略参数返回全部会话 |
 | `dsh_session_status` | 查询指定白名单会话的详细状态（含队列长度、游标、`ask_user_question`/审批等待详情及最近错误） |
 | `dsh_send_prompt` | 通过 DSH 原生 `agent-message`（`form: "relay"`）向白名单会话投递智能体消息（`mode` 默认 `"steer"`、可选 `"inject"` 被动不唤醒与 `"queue"` 排入下一轮；支持 `sender`、`asUser`、幂等 `requestId` 及 `wait: true`） |
 | `dsh_wait_turn` | 等待当前轮次结束（`idle`）、停在人工审批/提问（`input-required`）或超时，并返回最终回答文本 |
@@ -190,7 +198,7 @@ node /path/to/dsh-bridge/bin/dsh-bridge.mjs inbox --channel coord --to dsh --aft
 - `capabilities.missingRequired` 非空（如缺少 `remoteAccess`）：当前 DSH Desktop 版本过旧，尚未导出 `remoteAccess` / `typertGateway` 服务，请升级 DSH Desktop 或使用较新的 DSH 构建。
 - `CREATE_SESSION_DISABLED`（HTTP `403`）：`allowCreateSession` 默认关闭；请在设置页开启「允许新建会话」并将目标工作区加入白名单。
 - `PRESET_UNAVAILABLE`（HTTP `503`）：宿主缺少 `permissionPresets.setPreset` 且当前默认权限预设宽于 `maxCreatePreset`（例如处于 `danger-full-access`）；请先在 DSH 中将新会话默认权限预设调回 `workspace-write` 或 `read-only`。
-- **更新本仓库代码后的生效方式**：DSH Desktop（及 DSH Web）在启动时将 Host 插件代码（`index.js`、`lib/*`）加载进内存；修改 `/path/to/dsh-bridge` 后请**重启一次 DSH Desktop**（或 DSH Web），并在外部主控中重连/重载 MCP 服务以加载最新工具定义。
+- **更新插件后**，若设置面板已更新但开关不可用或报 `Unknown action`，在 DSH「插件 → 外部主控桥接 → 设置」中关闭再开启桥接组件。若宿主不支持热加载，请重启 DSH。MCP 代码变更后需在客户端重新加载服务。
 
 ---
 

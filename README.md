@@ -12,7 +12,8 @@
 - **Sanctioned DSH RBAC (`ctx.remoteAccess`)**:
   - Never reads `~/.dsh/.credentials.yaml`, never forges browser cookies, and never falls back to an `owner` Peer.
   - Mints one isolated non-owner Peer per external client (`principal: { kind: 'external-leader', client }`, `interactions: 'none'`) via `ctx.connection.createPeer(...)`.
-  - Grants **only** `session/prompt`, `session/state`, `session/wait`, and `session/cancel` on explicitly allowlisted sessions (`allowSessions` or sessions belonging to `allowWorkspaces`).
+  - Grants **only** `session/prompt`, `session/state`, `session/wait`, and `session/cancel` on authorized sessions. By default the bridge uses `allowSessions` and `allowWorkspaces`.
+  - **Allow all sessions** (`allowAllSessions`, off by default) gives every connected client access to current and future top-level sessions listed by DSH, including events and duplex delivery. Subagents receive no extra grants. Host restrictions on archived sessions still apply. Turning this off immediately restores the saved allowlists. Existing channel history remains available.
   - Grants `session/create` **only** while `allowCreateSession === true` on allowlisted workspaces. Toggling `allowCreateSession` OFF in Settings immediately calls `ctx.remoteAccess.invalidate(...)` and rejects `create_session` with HTTP `403` (`CREATE_SESSION_DISABLED`).
   - Never calls `session/selectModel` or `commands/execute`.
   - Enforces `maxCreatePreset` (`workspace-write` or `read-only`) via `ctx.permissionPresets.setPreset` before sending any prompt to a newly created session (and fails closed if `setPreset` is unavailable while the host `defaultPreset` is wider than allowed).
@@ -43,13 +44,15 @@ Replace `/path/to/dsh-bridge` with the absolute path of your clone throughout th
          name: '@local/dsh-bridge'
          config:
            enabled: false
+           allowAllSessions: false
            allowCreateSession: false
    ```
 
 2. **Restart DSH Desktop** once so Cordis loads `@local/dsh-bridge`.
 3. Open **DSH Settings → External Leader Bridge**:
    - Flip **Enable External Leader Bridge** ON.
-   - Allowlist specific live sessions (e.g. `session-<id>`) using the quick-add list or manual input, and/or allowlist workspaces.
+   - Under **Session access**, allow specific sessions or workspaces, or turn on **Allow all sessions**. Saved switches override the corresponding static settings.
+   - To create sessions, enable **Allow creating new sessions** and add the target workspace. Desktop can identify workspaces from the registry. Use the workspace ID or its mapped absolute path.
    - Keep **Allow creating new sessions (`create_session`)** OFF unless you explicitly want external harnesses to create new sessions in allowlisted workspaces.
 
 ### B. DSH Web (`--profile web`)
@@ -111,7 +114,12 @@ claude mcp add dsh-bridge -- node /path/to/dsh-bridge/mcp/server.mjs --client cl
 [mcp_servers.dsh_bridge]
 command = "node"
 args = ["/path/to/dsh-bridge/mcp/server.mjs", "--client", "codex"]
+tool_timeout_sec = 320
 ```
+
+If Codex cannot find Node, set `command` to the absolute path printed by `command -v node`. Verify with `codex mcp get dsh_bridge`. The 320-second tool timeout covers the longest supported `dsh_wait_turn` call (300 seconds).
+
+**Full duplex requires an active receiver in Codex.** Run `dsh_duplex_wait(to_filter="codex")` concurrently with `dsh_duplex_post(await_reply=true)` on the same channel. When DSH sends its own `ask`, use `dsh_duplex_post` with `to` set to the incoming `from` and `in_reply_to` set to the incoming `id`. DSH can then answer the original request using `post --reply-to`. For clients that run one tool at a time, omit `await_reply` and process messages in `seq` order. The bus does not start a turn in an idle Codex thread.
 
 *(Optional environment overrides supported by both MCP and CLI: `DSH_BRIDGE_STATE_DIR`, `DSH_BRIDGE_SOCKET`, `DSH_BRIDGE_TOKEN`, `DSH_BRIDGE_CLIENT`.)*
 
@@ -123,7 +131,7 @@ args = ["/path/to/dsh-bridge/mcp/server.mjs", "--client", "codex"]
 
 | Tool | Purpose |
 |---|---|
-| `dsh_list_sessions` | List allowlisted DSH sessions with live running / waitingForUser / model / workspace metadata |
+| `dsh_list_sessions` | List accessible sessions by most recent update. Pass `limit: 20` and use the returned `nextOffset` as the next page's `offset`. Omit both for the full list |
 | `dsh_session_status` | Inspect an allowlisted session's cursor, queue, `waitingForUser` (`ask_user_question` / approval), and last error |
 | `dsh_send_prompt` | Deliver an external agent message into an allowlisted session via DSH native `agent-message` (`form: "relay"`) attribution (`mode`: `"steer"` [default], `"inject"` [passive non-waking], or `"queue"`; optional `sender`, `asUser`, idempotent `requestId`, `wait: true`) |
 | `dsh_wait_turn` | Wait until a turn finishes (`idle`), blocks on human approval/question (`input-required`), or times out |
@@ -190,7 +198,7 @@ DSH Desktop does not persist plugin stdout logs, so `@local/dsh-bridge` atomical
 - `capabilities.missingRequired` non-empty (e.g. `["remoteAccess"]`): Your DSH Desktop build predates the `remoteAccess` / `typertGateway` plugin API; upgrade DSH Desktop or use a newer DSH build.
 - `CREATE_SESSION_DISABLED` (`403`): `allowCreateSession` defaults to `false`; enable **Allow creating new sessions** in Settings and add the target workspace ID to **Allowed Workspaces**.
 - `PRESET_UNAVAILABLE` (`503`): Your DSH host lacks `permissionPresets.setPreset` and its `defaultPreset` is wider than `maxCreatePreset` (e.g. `danger-full-access`). Switch DSH's default permission preset to `workspace-write` or `read-only`.
-- **Upgrading `@local/dsh-bridge` on disk**: DSH Desktop (and DSH Web) loads Host plugin modules (`index.js`, `lib/*`) into memory at startup. After updating files in `/path/to/dsh-bridge`, **restart DSH Desktop** (or DSH Web) and reconnect/reload the MCP server in your external harness so both sides run the latest code.
+- **After updating the plugin**, if a new switch is unavailable or reports `Unknown action`, toggle the bridge component off and on in **Plugins → External Leader Bridge → Settings**. Restart DSH if the host cannot reload the component. Reconnect the MCP server to pick up changes to its tools.
 
 ---
 

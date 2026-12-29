@@ -6,7 +6,7 @@
  *    for session control; `permissionPresets`, `sessionController`, `sessionProjections`,
  *    `workspaceController` optional enrichments) and publish `<stateDir>/status.json` (`0600`).
  * 2. Register owner-only Settings UI endpoints `/api/dsh-bridge.state` & `/api/dsh-bridge.action`
- *    via `ctx.connection.fetch.register` so operators can toggle `enabled`, `allowCreateSession`,
+ *    via `ctx.connection.fetch.register` so operators can toggle `enabled`, `allowAllSessions`, `allowCreateSession`,
  *    `maxCreatePreset`, allowlists, and token rotation live in DSH Settings.
  * 3. Enforce sanctioned RBAC via `ctx.remoteAccess.registerPolicy('external-leader', ...)`:
  *    - One non-owner Peer per external client (`interactions: 'none'`).
@@ -27,6 +27,7 @@ import {
   DEFAULT_PROMPT_MODE,
   PROMPT_MODES,
   REQUEST_ID_RE,
+  SESSION_ID_RE,
   WORKSPACE_ID_RE,
   cwdWithin,
   defaultStateDir,
@@ -96,6 +97,8 @@ try {
 export const Config = Schema && Schema.object({
   enabled: Schema.boolean().default(false)
     .description('Enable the local Unix-socket External Leader Bridge (overridable live in Settings).'),
+  allowAllSessions: Schema.boolean().default(false)
+    .description('Allow access to all current and future top-level DSH sessions. Creation still requires an allowed workspace.'),
   allowCreateSession: Schema.boolean().default(false)
     .description('Allow external leaders to create new sessions in allowlisted workspaces (OFF by default).'),
   allowSessions: Schema.array(Schema.string()).default([])
@@ -182,7 +185,7 @@ export function apply(ctx, rawConfig) {
     settings,
     settingsLoadError,
     effective: settingsLoadError
-      ? { ...mergeConfig(staticConfig, emptySettings()), enabled: false, allowCreateSession: false }
+      ? { ...mergeConfig(staticConfig, emptySettings()), enabled: false, allowAllSessions: false, allowCreateSession: false }
       : mergeConfig(staticConfig, settings),
     services: {
       typertGateway: probeService(ctx, 'typertGateway'),
@@ -238,7 +241,7 @@ export function apply(ctx, rawConfig) {
       if (entry.kind === 'id') {
         if (wsId && wsId === entry.value) return true
         const knownWs = state.directory.workspaces.get(entry.value)
-        if (knownWs?.path && cwd && cwdWithin(cwd, knownWs.path)) return true
+        if (!wsId && knownWs?.path && cwd && cwdWithin(cwd, knownWs.path)) return true
       } else if (entry.kind === 'path') {
         if (cwd && cwdWithin(cwd, entry.value)) return true
         const mappedId = state.directory.pathToWorkspaceId.get(entry.value)
@@ -261,9 +264,14 @@ export function apply(ctx, rawConfig) {
     return ids
   }
 
+  function isTopLevel(session) {
+    return session.origin !== 'subagent' && session.parentSessionId == null
+  }
+
   function sessionAllowReason(sessionId, effective = state.effective) {
     if (effective.allowSessionsSet.has(sessionId)) return 'allowSessions'
     const live = state.directory.sessions.get(sessionId)
+    if (effective.allowAllSessions && live && isTopLevel(live)) return 'allowAllSessions'
     if (live && matchesAllowedWorkspace(live, effective)) return 'allowWorkspaces'
     const created = state.createdSessions.get(sessionId)
     if (created && matchesAllowedWorkspace({ workspaceId: created.workspaceId, cwd: created.cwd }, effective)) {
@@ -293,7 +301,7 @@ export function apply(ctx, rawConfig) {
     }
 
     if (tryEmit()) return
-    // If unknown yet, refresh sessionController once in case it belongs to `allowWorkspaces`.
+    // Discover sessions started since the last directory refresh.
     void refreshDirectory({ force: true }).then(() => { tryEmit() }).catch(() => {})
   }
 
@@ -382,8 +390,8 @@ export function apply(ctx, rawConfig) {
     if (!state.effective.enabled || state.settingsLoadError) return []
     const bindings = []
     const allowedIds = new Set(state.effective.allowSessions)
-    for (const [sid, info] of state.directory.sessions.entries()) {
-      if (matchesAllowedWorkspace(info)) allowedIds.add(sid)
+    for (const sid of state.directory.sessions.keys()) {
+      if (sessionAllowReason(sid)) allowedIds.add(sid)
     }
     for (const [sid, info] of state.createdSessions.entries()) {
       if (matchesAllowedWorkspace({ workspaceId: info.workspaceId, cwd: info.cwd })) {
@@ -446,21 +454,29 @@ export function apply(ctx, rawConfig) {
   async function refreshDirectory({ force = false, signal } = {}) {
     if (!force && Date.now() - state.directory.refreshedAt < 500) return
     const wc = state.services.workspaceController
+    const wr = state.services.workspaceRegistry
     const sc = state.services.sessionController
     let changed = false
+    const workspaceBySession = new Map()
 
-    if (typeof wc?.list === 'function') {
+    // Desktop exposes registry entities instead of workspaceController.list.
+    if (typeof wc?.list === 'function' || typeof wr?.list === 'function') {
       try {
-        const res = await wc.list({}, signal)
+        const res = typeof wc?.list === 'function' ? await wc.list({}, signal) : wr.list()
         const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])
         const nextWs = new Map()
         const nextPathMap = new Map()
         for (const w of items) {
           const id = w?.workspaceId ?? w?.id
-          const rawPath = w?.path ?? w?.cwd ?? w?.rootPath
           if (typeof id === 'string' && WORKSPACE_ID_RE.test(id)) {
+            const rawPath = w.path ?? w.cwd ?? w.rootPath
+              ?? (w.defaultEnvironmentId && wr?.environments?.mainDirectory?.(w.defaultEnvironmentId))
             const normPath = typeof rawPath === 'string' && path.isAbsolute(rawPath) ? normalizePathValue(rawPath) : null
-            nextWs.set(id, { id, path: normPath, name: typeof w?.name === 'string' ? w.name : null })
+            const name = w.name ?? w.title
+            nextWs.set(id, { id, path: normPath, name: typeof name === 'string' ? name : null })
+            if (Array.isArray(w.sessionIds)) {
+              for (const sid of w.sessionIds) workspaceBySession.set(sid, id)
+            }
             if (normPath) nextPathMap.set(normPath, id)
           }
         }
@@ -476,8 +492,9 @@ export function apply(ctx, rawConfig) {
         const nextSessions = new Map()
         const waitingNow = []
         for (const item of items) {
-          if (!item || typeof item.sessionId !== 'string') continue
+          if (typeof item?.sessionId !== 'string' || !SESSION_ID_RE.test(item.sessionId)) continue
           const norm = normalizeControllerSession(item)
+          norm.workspaceId ??= workspaceBySession.get(norm.sessionId) ?? null
           nextSessions.set(norm.sessionId, norm)
           if (norm.workspaceId && norm.cwd && path.isAbsolute(norm.cwd)) {
             const normCwd = normalizePathValue(norm.cwd)
@@ -487,11 +504,14 @@ export function apply(ctx, rawConfig) {
             }
           }
           const prev = state.directory.sessions.get(norm.sessionId)
-          if (!prev && matchesAllowedWorkspace(norm)) changed = true
+          if (!prev || prev.workspaceId !== norm.workspaceId || prev.cwd !== norm.cwd || isTopLevel(prev) !== isTopLevel(norm)) {
+            changed = true
+          }
           if (norm.waitingForUser && !prev?.waitingForUser) {
             waitingNow.push(norm)
           }
         }
+        if (state.directory.sessions.size !== nextSessions.size) changed = true
         state.directory.sessions = nextSessions
         for (const w of waitingNow) {
           if (sessionAllowReason(w.sessionId)) {
@@ -592,6 +612,7 @@ export function apply(ctx, rawConfig) {
         pid: process.pid,
         enabled: state.effective.enabled,
         listening: Boolean(state.bridgeServer?.isListening()),
+        allowAllSessions: state.effective.allowAllSessions,
         allowCreateSession: state.effective.allowCreateSession,
         maxCreatePreset: state.effective.maxCreatePreset,
         defaultPromptMode: DEFAULT_PROMPT_MODE,
@@ -630,12 +651,13 @@ export function apply(ctx, rawConfig) {
 
       for (const [sid, live] of state.directory.sessions.entries()) {
         if (results.has(sid)) continue
-        if (live.origin === 'subagent' || live.parentSessionId != null) continue
-        if (!matchesAllowedWorkspace(live)) continue
+        if (!isTopLevel(live)) continue
+        const allowReason = sessionAllowReason(sid)
+        if (allowReason !== 'allowWorkspaces' && allowReason !== 'allowAllSessions') continue
         results.set(sid, {
           sessionId: sid,
-          allowReason: 'allowWorkspaces',
-          allowSource: 'workspace',
+          allowReason,
+          allowSource: allowReason === 'allowAllSessions' ? state.effective.allowAllSessionsSource : 'workspace',
           title: live.title,
           cwd: live.cwd,
           workspaceId: live.workspaceId,
@@ -672,6 +694,7 @@ export function apply(ctx, rawConfig) {
       const sessions = [...results.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       return {
         sessions,
+        allowAllSessions: state.effective.allowAllSessions,
         allowCreateSession: state.effective.allowCreateSession,
         maxCreatePreset: state.effective.maxCreatePreset,
       }
@@ -1134,6 +1157,8 @@ export function apply(ctx, rawConfig) {
       active: state.effective.enabled && caps.ready && listening,
       listening,
       reason,
+      allowAllSessions: state.effective.allowAllSessions,
+      allowAllSessionsSource: state.effective.allowAllSessionsSource,
       allowCreateSession: state.effective.allowCreateSession,
       allowCreateSessionSource: state.effective.allowCreateSessionSource,
       maxCreatePreset: state.effective.maxCreatePreset,
@@ -1304,6 +1329,7 @@ export function apply(ctx, rawConfig) {
             getPermissionPresets: () => state.services.permissionPresets,
             getSessionController: () => state.services.sessionController,
             getWorkspaceRegistry: () => state.services.workspaceRegistry,
+            canRelay: id => state.effective.enabled && Boolean(sessionAllowReason(id)),
             log,
           })
         }
@@ -1359,7 +1385,7 @@ export function apply(ctx, rawConfig) {
     }
 
     const liveSessions = [...state.directory.sessions.values()]
-      .filter(s => s.origin !== 'subagent' && s.parentSessionId == null)
+      .filter(isTopLevel)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 50)
       .map(s => ({
@@ -1429,6 +1455,7 @@ export function apply(ctx, rawConfig) {
     }
     const draft = {
       enabled: state.settings.enabled,
+      allowAllSessions: state.settings.allowAllSessions,
       allowCreateSession: state.settings.allowCreateSession,
       maxCreatePreset: state.settings.maxCreatePreset,
       allowSessions: [...state.settings.allowSessions],
@@ -1451,14 +1478,14 @@ export function apply(ctx, rawConfig) {
         await reconcile()
         return await settingsView(signal)
       }
+      case 'setAllowAllSessions':
       case 'setAllowCreateSession': {
-        const nextVal = typeof input?.allowCreateSession === 'boolean'
-          ? input.allowCreateSession
-          : input?.value
+        const key = action === 'setAllowAllSessions' ? 'allowAllSessions' : 'allowCreateSession'
+        const nextVal = Object.hasOwn(input, key) ? input[key] : input.value
         if (typeof nextVal !== 'boolean') {
-          throw Object.assign(new Error('"allowCreateSession" must be true or false'), { status: 400 })
+          throw Object.assign(new Error(`"${key}" must be true or false`), { status: 400 })
         }
-        persistSettingsUpdate((d) => { d.allowCreateSession = nextVal })
+        persistSettingsUpdate((d) => { d[key] = nextVal })
         publishStatus()
         return await settingsView(signal)
       }

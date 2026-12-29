@@ -10,7 +10,7 @@
   const en = {
     nav: 'External Leader Bridge',
     title: 'External Leader Bridge',
-    intro: 'Exposes allowlisted DSH sessions and a full-duplex message bus over a private local Unix socket (0600 + Bearer token) using non-owner remoteAccess peers. Off by default; creating new sessions is off by default.',
+    intro: 'Connect local clients to DSH sessions and the full-duplex message bus through a private Unix socket (0600 + Bearer token). Each client uses a non-owner remoteAccess peer.',
     loading: 'Loading bridge status…',
     loadFailed: 'Could not load bridge status: {message}',
     refreshFailed: 'Could not refresh status: {message}. Showing last known state.',
@@ -46,8 +46,13 @@
     badgeDefaultOff: 'Default: OFF',
     presetLabel: 'Max permission preset for new sessions',
     presetCeilingNote: 'Static config ceiling: {ceiling}',
-    sessionsTitle: 'Allowed Session IDs',
-    sessionsHelp: 'External leaders can inspect, prompt, wait on, and cancel only allowlisted sessions (or sessions in allowlisted workspaces).',
+    sessionsTitle: 'Session access',
+    allSessionsTitle: 'Allow all sessions',
+    allSessionsOn: 'Enabled',
+    allSessionsUnavailable: 'Reload the bridge component in Plugins to use this switch. If the host cannot reload it, restart DSH.',
+    allSessionsDesc: 'Let connected clients inspect, prompt, wait on, and cancel every current and future top-level session. Creation still requires an allowed workspace.',
+    allSessionsActive: 'All top-level sessions are accessible. Turn this off to restore the saved session and workspace lists.',
+    sessionsHelp: 'Allow individual session IDs below or grant access by workspace.',
     sessionsEmpty: 'No individual session IDs allowlisted yet.',
     sessionPlaceholder: 'session-<id>',
     addSession: 'Allow session',
@@ -77,7 +82,7 @@
   const zh = {
     nav: '外部主控桥接',
     title: '外部主控桥接（External Leader Bridge）',
-    intro: '通过受控的非 owner remoteAccess 权限策略，在本机私有 Unix 域套接字（0600 + Bearer 令牌）上暴露白名单会话与全双工消息总线。默认关闭；新建会话默认关闭。',
+    intro: '本机客户端通过私有 Unix 域套接字（0600 + Bearer 令牌）访问 DSH 会话和全双工消息总线。每个客户端使用独立的非 owner 身份。',
     loading: '正在读取桥接状态…',
     loadFailed: '无法读取桥接状态：{message}',
     refreshFailed: '无法刷新状态：{message}（当前显示最近一次已知状态）。',
@@ -113,8 +118,13 @@
     badgeDefaultOff: '默认关闭',
     presetLabel: '新建会话最大权限预设上限',
     presetCeilingNote: '静态配置上限：{ceiling}',
-    sessionsTitle: '允许的会话 ID 白名单（Allowed Session IDs）',
-    sessionsHelp: '外部主控只能查看、发送提示、等待或取消白名单内的会话（或白名单工作区下的会话）。',
+    sessionsTitle: '会话访问权限',
+    allSessionsTitle: '允许所有会话',
+    allSessionsOn: '已开启',
+    allSessionsUnavailable: '请在插件管理中重新加载桥接组件以使用此开关。若宿主不支持热加载，请重启 DSH。',
+    allSessionsDesc: '允许已接入的客户端查看现有和今后的所有主会话、发送消息、等待回复和取消运行。新建会话仍受工作区白名单限制。',
+    allSessionsActive: '已放行所有主会话。关闭后自动恢复下方保存的会话和工作区白名单。',
+    sessionsHelp: '可按会话 ID 单独放行，也可通过下方工作区白名单批量放行。',
     sessionsEmpty: '尚未单独添加允许的会话 ID。',
     sessionPlaceholder: 'session-<id>',
     addSession: '添加会话',
@@ -225,7 +235,7 @@
       {
         id: 'codex',
         label: 'Codex CLI (~/.codex/config.toml)',
-        code: `[mcp_servers.dsh_bridge]\ncommand = "node"\nargs = [${JSON.stringify(mcpPath)}, "--client", "codex"]${tomlEnv}`,
+        code: `[mcp_servers.dsh_bridge]\ncommand = "node"\nargs = [${JSON.stringify(mcpPath)}, "--client", "codex"]\ntool_timeout_sec = 320${tomlEnv}`,
       },
     ]
   }
@@ -345,6 +355,7 @@
           { name: 'sessionProjections', ok: Boolean(caps.optional?.sessionProjections), req: false },
         ]
 
+        const supportsAllSessions = typeof data.allowAllSessions === 'boolean'
         const quickSessions = (data.liveSessions || []).filter(s => !s.alreadyAllowed)
         const quickWorkspaces = (data.liveWorkspaces || []).filter(w => !w.alreadyAllowed)
         const duplex = data.duplex || { activeChannels: 0, activeWaiters: 0, activeStreams: 0, pendingReplies: 0, recentEvents: [] }
@@ -445,10 +456,31 @@
               h('option', { value: 'read-only' }, 'read-only'),
               h('option', { value: 'workspace-write', disabled: data.maxCreatePresetCeiling === 'read-only' }, 'workspace-write')))),
 
-          // 3. Allowed Session IDs Card
+          // 3. Session access and saved ID allowlist
           h('section', { className: 'dshb-card' },
             h('div', { className: 'dshb-subtitle' }, t('sessionsTitle')),
-            h('p', { className: 'dshb-muted' }, t('sessionsHelp')),
+            h('div', { className: 'dshb-row' },
+              h('div', { className: 'dshb-grow' },
+                h('div', null,
+                  h('strong', null, t('allSessionsTitle')), ' ',
+                  h('span', { className: 'dshb-tag' }, t(data.allowAllSessions ? 'allSessionsOn' : 'badgeDefaultOff')), ' ',
+                  h('span', { className: 'dshb-tag' }, data.allowAllSessionsSource === 'ui' ? t('fromUi') : t('fromConfig'))),
+                h('p', { className: 'dshb-muted', id: 'dshb-all-help' }, t(supportsAllSessions ? 'allSessionsDesc' : 'allSessionsUnavailable'))),
+              h('button', {
+                type: 'button',
+                role: 'switch',
+                'data-switch': 'allowAllSessions',
+                className: 'dshb-switch',
+                'aria-checked': Boolean(data.allowAllSessions),
+                'aria-label': t('allSessionsTitle'),
+                'aria-describedby': 'dshb-all-help',
+                disabled: !supportsAllSessions || Boolean(pending.allowAllSessions),
+                onClick: () => void act('allowAllSessions', {
+                  action: 'setAllowAllSessions',
+                  allowAllSessions: !data.allowAllSessions,
+                }),
+              })),
+            h('p', { className: 'dshb-muted', role: 'status' }, t(data.allowAllSessions ? 'allSessionsActive' : 'sessionsHelp')),
             (data.sessions || []).length === 0
               ? h('p', { className: 'dshb-muted' }, t('sessionsEmpty'))
               : h('ul', { className: 'dshb-list' },

@@ -132,6 +132,7 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
             lines.push(`  listening:  ${r.liveHealth.listening} (pid ${r.liveHealth.pid}, v${r.liveHealth.version})`)
             lines.push(`  agentRelay: resolveAgent=${r.resolveAgentReady} (defaultMode: ${r.liveHealth.defaultPromptMode ?? 'steer'})`)
             lines.push(`  createSess: ${r.liveHealth.allowCreateSession} (maxPreset: ${r.liveHealth.maxCreatePreset})`)
+            lines.push(`  allSessions: ${r.liveHealth.allowAllSessions === true}`)
             lines.push(`  allowlists: ${r.liveHealth.counts.allowedSessions} session(s), ${r.liveHealth.counts.allowedWorkspaces} workspace(s)`)
           } else if (r.localStatus) {
             lines.push(`  enabled:    ${r.localStatus.enabled} (reason: ${r.localStatus.reason ?? 'none'})`)

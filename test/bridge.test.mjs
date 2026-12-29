@@ -4,7 +4,7 @@ import http from 'node:http'
 import test from 'node:test'
 import * as plugin from '../index.js'
 import { createBridgeClient } from '../lib/client.js'
-import { readToken, socketPathOf, statusPathOf, tokenPathOf } from '../lib/config.js'
+import { loadSettings, readToken, socketPathOf, statusPathOf, tokenPathOf } from '../lib/config.js'
 import { fakeCordisCtx, fakeDsh, getSettingsState, makeTmpDir, postSettingsAction } from './fake-dsh.mjs'
 
 function rawSocketRequest(socketPath, { method = 'POST', path = '/rpc', headers = {}, body = '' } = {}) {
@@ -251,6 +251,101 @@ test('Unix socket auth, 1 MiB body limit, token rotation, allowlists, idempotent
   assert.equal(serializedView.includes(validTok), false)
   assert.equal(serializedView.includes(readToken(stateDir).token), false)
   assert.ok(stateView.audit.length >= 5)
+})
+
+test('allowAllSessions grants known top-level sessions live, preserves creation limits and restores allowlists', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  dsh.seedSession('session-saved')
+  dsh.seedSession('session-workspace', { workspaceId: 'ws-2' })
+  dsh.seedSession('session-extra')
+  dsh.seedSession('session-child', { parentSessionId: 'session-extra' })
+  dsh.seedSession('session-subagent', { origin: 'subagent' })
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowSessions: ['session-saved'], allowWorkspaces: ['ws-2'] })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  const toggle = allowAllSessions => postSettingsAction(dsh, { action: 'setAllowAllSessions', allowAllSessions })
+  const ids = async () => (await client.listSessions()).sessions.map(s => s.sessionId).sort()
+  const saved = ['session-saved', 'session-workspace']
+  assert.deepEqual(await ids(), saved)
+  assert.equal((await toggle('true')).status, 400)
+  assert.equal((await client.health()).allowAllSessions, false)
+
+  const on = await toggle(true)
+  assert.equal(on.body.allowAllSessionsSource, 'ui')
+  assert(on.body.liveSessions.every(s => s.alreadyAllowed))
+  assert.equal((await client.health()).allowAllSessions, true)
+  assert.deepEqual(await ids(), ['session-extra', ...saved])
+  assert.equal((await client.sessionStatus('session-extra')).allowReason, 'allowAllSessions')
+  await assert.rejects(client.sessionStatus('session-child'), { code: 'SESSION_NOT_ALLOWED' })
+  await assert.rejects(client.sessionStatus('session-unknown'), { code: 'SESSION_NOT_ALLOWED' })
+  await assert.rejects(client.createSession({ workspace: 'ws-1' }), { code: 'CREATE_SESSION_DISABLED' })
+  await postSettingsAction(dsh, { action: 'setAllowCreateSession', allowCreateSession: true })
+  assert.equal(loadSettings(stateDir).allowAllSessions, true)
+  await assert.rejects(client.createSession({ workspace: 'ws-1' }), { code: 'WORKSPACE_NOT_ALLOWED' })
+
+  // The next request should discover a newly started session without a prior list call.
+  dsh.seedSession('session-late')
+  assert.equal((await client.sessionStatus('session-late')).allowReason, 'allowAllSessions')
+  const deliver = () => client.duplexPost({
+    channel: 'check', to: 'dsh', text: 'hello', deliverToSession: true, sessionId: 'session-late',
+  })
+  assert.equal((await deliver()).delivery.delivery, 'agent-message')
+  assert.equal((await client.waitTurn({ sessionId: 'session-late' })).reason, 'idle')
+  const events = () => client.duplexMessages({ channel: 'events' })
+  const before = await events()
+  assert(before.messages.some(m => m.sessionId === 'session-late' && m.text === 'session_idle'))
+
+  const n = dsh.invalidations.length
+  const off = await toggle(false)
+  assert.equal(off.body.allowAllSessions, false)
+  assert.equal(off.body.allowCreateSession, true)
+  assert(dsh.invalidations.slice(n).some(p => p.client === 'codex'))
+  assert.deepEqual(await ids(), saved)
+  await assert.rejects(client.sessionStatus('session-extra'), { code: 'SESSION_NOT_ALLOWED' })
+  await assert.rejects(deliver(), { code: 'SESSION_NOT_ALLOWED' })
+  assert.equal((await client.duplexMessages({ channel: 'check' })).messages.length, 1)
+  dsh.emitError('session-late', 'private')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await events()).latestSeq, before.latestSeq)
+})
+
+test('revoking allowAllSessions during agent resolution blocks the pending relay', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  dsh.seedSession('session-loading')
+  const ctx = fakeCordisCtx(dsh)
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowAllSessions: true })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  const resolve = dsh.sessionController.resolveAgent
+  dsh.sessionController.resolveAgent = async id => {
+    await postSettingsAction(dsh, { action: 'setAllowAllSessions', allowAllSessions: false })
+    return resolve(id)
+  }
+  await assert.rejects(client.sendPrompt({ sessionId: 'session-loading', text: 'cancelled' }), { code: 'SESSION_NOT_ALLOWED' })
+  assert.equal(dsh.agentDeliveries.length, 0)
+})
+
+test('Desktop registry maps default environments and membership without workspaceController.list', async (t) => {
+  const stateDir = makeTmpDir(t)
+  const dsh = fakeDsh()
+  dsh.seedSession('session-desktop', { workspaceId: null, cwd: '/workspace/one' })
+  dsh.workspaceRegistry.list = () => [
+    { id: 'ws-1', title: 'Project', defaultEnvironmentId: 'env-1', sessionIds: ['session-desktop'] },
+  ]
+  dsh.workspaceRegistry.environments = { mainDirectory: id => id === 'env-1' ? '/workspace/one' : null }
+  const ctx = fakeCordisCtx(dsh, { omit: ['workspaceController'] })
+  t.after(() => ctx.dispose())
+  await plugin.apply(ctx, { stateDir, enabled: true, allowWorkspaces: ['ws-1'], allowCreateSession: true })
+  const client = createBridgeClient({ stateDir, client: 'codex' })
+  const view = (await getSettingsState(dsh)).body
+  assert.deepEqual(view.liveWorkspaces, [{ id: 'ws-1', name: 'Project', path: '/workspace/one', alreadyAllowed: true }])
+  assert.equal((await client.listSessions()).sessions[0].workspaceId, 'ws-1')
+  const created = await client.createSession({ workspace: '/workspace/one', preset: 'read-only' })
+  assert.equal(created.workspaceId, 'ws-1')
+  assert.equal(created.preset, 'read-only')
 })
 
 test('allowCreateSession default-OFF -> live Settings toggle ON -> create_session + preset ceiling -> toggle OFF -> immediate 403 + invalidate', async (t) => {

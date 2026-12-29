@@ -6,4 +6,5 @@
       name: '@local/dsh-bridge'
       config:
         enabled: false
+        allowAllSessions: false
         allowCreateSession: false
