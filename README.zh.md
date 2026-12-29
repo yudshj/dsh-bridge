@@ -1,0 +1,203 @@
+> **语言 / Language**: [English](README.md) | **简体中文**
+
+# `@local/dsh-bridge` — DSH 外部主控桥接与全双工通信总线
+
+`@local/dsh-bridge` 是一个零外部依赖的 Node.js（`>=20`，ESM）DeepSeek Harness（DSH）Cordis Host+Client 插件，配套通用 stdio **MCP（Model Context Protocol）** 服务与命令行工具（CLI）。它让 **Antigravity**、**Claude Code** 与 **Codex CLI** 等外部智能体编排工具能够在严格受控的权限边界内充当外部 Meta-Leader，驱动白名单内的 DSH 会话并进行本机零轮询全双工消息协同。
+
+---
+
+## 1. 安全模型（默认拒绝 / Fail-Closed）
+
+- **默认完全关闭**：`cordis.patch.yml` 中 `enabled: false`、`allowCreateSession: false`。在用户主动进入 **DSH 设置 → 外部主控桥接** 打开开关（或在配置中显式开启）前，不会监听任何套接字，也不会触碰任何 DSH 会话。
+- **官方受控 DSH RBAC（`ctx.remoteAccess`）**：
+  - 绝不读取 `~/.dsh/.credentials.yaml`，绝不伪造浏览器登录 Cookie，也绝不回退到 `owner` 身份。
+  - 按客户端名称（`^[a-z0-9._-]{1,32}$`，如 `antigravity`、`claude-code`、`codex`）通过 `ctx.connection.createPeer({ principal: { kind: 'external-leader', client }, interactions: 'none' })` 创建隔离的非 owner Peer（无法代答本机用户的审批弹窗）。
+  - 对白名单会话（`allowSessions` 或归属于 `allowWorkspaces` 的会话）**仅授予** `session/prompt`、`session/state`、`session/wait` 与 `session/cancel` 四项能力。
+  - **仅当** `allowCreateSession === true` 时才在白名单工作区上授予 `session/create`；在设置页关闭该开关时会立即触发 `ctx.remoteAccess.invalidate(...)`，并以 HTTP `403`（`CREATE_SESSION_DISABLED`）拒绝一切 `create_session` 请求。
+  - 永不调用 `session/selectModel`（避免篡改本机默认模型）或 `commands/execute`。
+  - 新建会话发送首条提示前强制通过 `ctx.permissionPresets.setPreset` 施加 `maxCreatePreset`（仅允许 `workspace-write` 或 `read-only`）；若宿主不支持 `setPreset` 且默认预设宽于上限（如 `danger-full-access`），则直接拒绝服务。
+- **纯本机私有传输**：
+  - 仅监听本机私有 Unix 域套接字 `~/.local/state/dsh-bridge/bridge.sock`（目录权限 `0700`，套接字与文件权限 `0600`），绝不监听 TCP 或 `0.0.0.0`。
+  - 使用独立 32 字节 CSPRNG `base64url` Bearer 令牌（保存在 `~/.local/state/dsh-bridge/token`，`0600`）并以 `crypto.timingSafeEqual` 常量时间校验。
+  - 请求体严格限制 `≤ 1 MiB`（双工消息 `≤ 64 KiB`）；内存审计环仅保留元数据，绝不记录令牌明文或提示词/消息正文。
+
+---
+
+## 2. 安装指南
+
+请将本文档**以及 `antigravity-plugin/mcp_config.json`** 中的 `/path/to/dsh-bridge` 替换为你本地仓库的绝对路径。
+
+### A. DSH Desktop（`--profile desktop`）
+
+1. 将插件链接到 DSH Desktop profile：
+
+   ```bash
+   dsh plugin --profile desktop add link:/path/to/dsh-bridge
+   ```
+
+   *（手动配置说明）*：若你的 DSH 版本在 `~/.dsh/profiles/desktop/` 下手动维护插件清单，请确保 `~/.dsh/profiles/desktop/package.json` 中包含 `"@local/dsh-bridge": "link:/path/to/dsh-bridge"`，且 `cordis.patch.yml` 包含安全默认配置：
+
+   ```yaml
+   - insert:
+       - id: dsh-bridge
+         name: '@local/dsh-bridge'
+         config:
+           enabled: false
+           allowCreateSession: false
+   ```
+
+2. **重启一次 DSH Desktop** 以加载 `@local/dsh-bridge`。
+3. 打开 **DSH 设置 → 外部主控桥接（External Leader Bridge）**：
+   - 打开总开关 **启用外部主控桥接**。
+   - 在「允许的会话 ID 白名单」中通过「快捷添加当前活跃的 DSH 会话」一键放行目标会话（如 `session-<id>`），或添加工作区白名单。
+   - 除非明确需要由外部主控创建新会话，否则保持 **允许新建会话（`create_session`）** 为默认的关闭状态（OFF）。
+
+### B. DSH Web（`--profile web`）
+
+DSH Web 与 Desktop 共享 `DSH_HOME=~/.dsh`，但使用 `web` profile（`~/.dsh/profiles/web/`）：
+
+```bash
+dsh plugin --profile web add link:/path/to/dsh-bridge
+# 然后重启 DSH Web
+```
+
+*（若是 `DSH_HOME=~/.dsh-alt` 下的独立开发实例，请执行 `DSH_HOME=~/.dsh-alt dsh plugin --profile web add link:/path/to/dsh-bridge`。）*
+
+> **多实例共存提示**：如果在同一台机器上同时运行 **DSH Desktop** 与 **`DSH Web`**，建议只在其中一个实例里开启桥接总开关（两者共享 `~/.dsh` 会话），或在其中一个 profile 的 `cordis.patch.yml` 中指定不同的 `stateDir`（例如 `stateDir: ~/.local/state/dsh-bridge-web`）。本插件在绑定套接字前会探测活性，遇到其他存活实例会安全报 `EADDRINUSE` 而绝不强行覆盖对方的 `bridge.sock`。
+
+---
+
+## 3. 外部主控 MCP 接入配置
+
+`mcp/server.mjs` 在本机启动时直接读取 `~/.local/state/dsh-bridge/token`（`0600`）并连接 `~/.local/state/dsh-bridge/bridge.sock`（`0600`）。**切勿将令牌明文粘贴到任何外部配置文件中。**
+
+### Antigravity
+
+**方式一：原生 Antigravity 插件管理器（推荐）**：
+
+将仓库自带的 `antigravity-plugin/` 目录（内含 `plugin.json`、`mcp_config.json`、`assets/logo.svg` 与 `dsh-bridge` 技能指南）软链接到全局插件目录，即可直接在 Antigravity **Plugins Manager** 中随时开关 **DSH Bridge**：
+
+```bash
+mkdir -p ~/.gemini/config/plugins
+ln -s /path/to/dsh-bridge/antigravity-plugin ~/.gemini/config/plugins/dsh-bridge
+```
+
+**方式二：手动配置 `~/.gemini/config/mcp_config.json`**：
+
+```json
+{
+  "mcpServers": {
+    "dsh-bridge": {
+      "command": "node",
+      "args": [
+        "/path/to/dsh-bridge/mcp/server.mjs",
+        "--client",
+        "antigravity"
+      ]
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add dsh-bridge -- node /path/to/dsh-bridge/mcp/server.mjs --client claude-code
+```
+
+### Codex CLI（`~/.codex/config.toml`）
+
+```toml
+[mcp_servers.dsh_bridge]
+command = "node"
+args = ["/path/to/dsh-bridge/mcp/server.mjs", "--client", "codex"]
+```
+
+*（MCP 与 CLI 均支持可选环境变量覆盖：`DSH_BRIDGE_STATE_DIR`、`DSH_BRIDGE_SOCKET`、`DSH_BRIDGE_TOKEN`、`DSH_BRIDGE_CLIENT`。）*
+
+---
+
+## 4. MCP 工具集与全双工双向协同工作流
+
+### MCP 工具清单（共 9 个工具）
+
+| 工具名 | 说明 |
+|---|---|
+| `dsh_list_sessions` | 列出当前白名单内的 DSH 会话及其运行态、等待人工输入态、模型与工作区信息 |
+| `dsh_session_status` | 查询指定白名单会话的详细状态（含队列长度、游标、`ask_user_question`/审批等待详情及最近错误） |
+| `dsh_send_prompt` | 通过 DSH 原生 `agent-message`（`form: "relay"`）向白名单会话投递智能体消息（`mode` 默认 `"steer"`、可选 `"inject"` 被动不唤醒与 `"queue"` 排入下一轮；支持 `sender`、`asUser`、幂等 `requestId` 及 `wait: true`） |
+| `dsh_wait_turn` | 等待当前轮次结束（`idle`）、停在人工审批/提问（`input-required`）或超时，并返回最终回答文本 |
+| `dsh_cancel_turn` | 请求取消白名单会话中正在运行的轮次 |
+| `dsh_create_session` | 在白名单工作区内创建新会话（需设置页开启 `allowCreateSession`，自动执行 `maxCreatePreset` 限权） |
+| `dsh_duplex_post` | 向全双工通道（`<stateDir>/channels/<ch>.jsonl`）投递消息；支持同时注入白名单会话（`deliver_to_session: true`，`deliver_mode: "steer" \| "inject" \| "queue"`，`sender`，`as_user`）或阻塞等待回复（`await_reply: true`） |
+| `dsh_duplex_read` | 按游标 `after_seq` 非阻塞读取通道消息（支持 `to_filter` 过滤接收方） |
+| `dsh_duplex_wait` | 通道零轮询响应式长等待：有新消息或 DSH 会话事件到达的瞬间立即唤醒返回 |
+
+### 双向协同工作流（`DSH <-> External Harness`）
+
+1. **外部主控 → DSH（原生 `agent-message` 接力通道：`steer` / `inject` / `queue`）**：
+   - 默认路径（`asUser: false`）下，`dsh_send_prompt`（及 `deliver_to_session: true` 的 `dsh_duplex_post`）通过 `ctx.sessionController.resolveAgent(sessionId)` 解析目标存活 Agent，构造深度冻结的 DSH 原生 `source: { kind: 'agent-message', form: 'relay', senderSessionId }` 消息（`External agent (<sender>) sent a message:\n...`），绝不静默伪造人类用户气泡（若宿主缺失 `resolveAgent` 则直接返回 `503 CAPABILITY_UNAVAILABLE`）：
+     - **`mode: "steer"`（默认）**：调用 `agent.steer(message)`（`next-step`, `wakeup=true`），运行中在下一步立即插入（UI 显示「已注入上下文」），空闲时直接唤醒开轮（UI 显示「收到任务消息」）。
+     - **`mode: "inject"`**：调用 `agent.inject(message)`（`next-step`, `wakeup=false`），运行中在下一步注入，但**不会唤醒**空闲会话，适合非紧急背景同步（FYI）。
+     - **`mode: "queue"`**：调用 `agent.followup(message)`（`next-turn`, `wakeup=true`），排入下一轮直至当前轮次结束。
+     - *（可选 `asUser: true` 逃生通道）*：显式走 `typertGateway` `session/prompt` RPC（仅支持 `"steer" | "queue"`，搭配 `"inject"` 返回 `400`）。
+   - 通过 `dsh_wait_turn` 等待结果，或监听 `"events"` 通道（`dsh_duplex_wait(channel="events", after_seq=...)` 或 `GET /v1/duplex/stream?channel=events` SSE 流）。
+   - 每当白名单会话完成轮次、报错或进入人工审批/提问等待时，宿主插件会自动向 `"events"` 通道（及已订阅的 `<session-id>` 通道）推送 `session_idle`、`session_waiting_input` 或 `session_error` 事件，无需睡眠轮询。
+2. **DSH → 外部主控（反向阻塞提问 `ask` / 请求评审）**：
+   - DSH 会话内部可通过命令行执行 `dsh-bridge ask` 向外部主控发起架构裁决或代码审查请求，并在原地阻塞直至外部主控回复：
+
+     ```bash
+     node /path/to/dsh-bridge/bin/dsh-bridge.mjs ask \
+       --channel coord \
+       --from dsh-worker \
+       --to antigravity \
+       --kind review_request \
+       --timeout 120 \
+       "单测已全部通过，是否批准切换默认开关？"
+     ```
+
+   - 外部主控侧挂起的 `dsh_duplex_wait(channel="coord", to_filter="antigravity")` 会被毫秒级唤醒；主控调用 `dsh_duplex_post(channel="coord", to="dsh-worker", in_reply_to="<msg-id>", kind="reply", text="批准切换，继续推进。")` 后，DSH 侧 `ask` 命令立即收到答复并继续执行。
+
+---
+
+## 5. CLI 命令参考与故障排查
+
+```bash
+# 自检 status.json、0600 权限、DSH 宿主能力探测与 Unix 套接字实时连通性
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs doctor
+
+# 会话控制
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs list
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs status session-<id>
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "下一步优先跑单测"                      # 默认 --mode steer（原生 agent-message 接力）
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "同步：CI 产物已上传" --mode inject      # 被动注入上下文（不唤醒空闲会话）
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "本轮结束后跑全量基准" --mode queue       # 排入下一轮（next-turn）
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs send session-<id> "显式以用户气泡发送" --as-user           # 可选 user-prompt RPC 逃生通道
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs wait session-<id> --timeout 60
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs cancel session-<id>
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs create <workspace-id> "检查最近提交"
+
+# 全双工消息总线
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs post  --channel coord --from dsh --to codex --kind status "构建已通过"
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs ask   --channel coord --from dsh --to claude-code --timeout 60 "请求接口确认"
+node /path/to/dsh-bridge/bin/dsh-bridge.mjs inbox --channel coord --to dsh --after 0 --wait 30
+```
+
+### 排查指南（`~/.local/state/dsh-bridge/status.json`）
+
+由于 DSH Desktop 不保留插件控制台日志，插件启动及每次状态变化都会原子更新 `~/.local/state/dsh-bridge/status.json`（`0600`）：
+- `enabled: false`：前往 **DSH 设置 → 外部主控桥接** 打开总开关。
+- `capabilities.missingRequired` 非空（如缺少 `remoteAccess`）：当前 DSH Desktop 版本过旧，尚未导出 `remoteAccess` / `typertGateway` 服务，请升级 DSH Desktop 或使用较新的 DSH 构建。
+- `CREATE_SESSION_DISABLED`（HTTP `403`）：`allowCreateSession` 默认关闭；请在设置页开启「允许新建会话」并将目标工作区加入白名单。
+- `PRESET_UNAVAILABLE`（HTTP `503`）：宿主缺少 `permissionPresets.setPreset` 且当前默认权限预设宽于 `maxCreatePreset`（例如处于 `danger-full-access`）；请先在 DSH 中将新会话默认权限预设调回 `workspace-write` 或 `read-only`。
+- **更新本仓库代码后的生效方式**：DSH Desktop（及 DSH Web）在启动时将 Host 插件代码（`index.js`、`lib/*`）加载进内存；修改 `/path/to/dsh-bridge` 后请**重启一次 DSH Desktop**（或 DSH Web），并在外部主控中重连/重载 MCP 服务以加载最新工具定义。
+
+---
+
+## 6. 开发与测试校验
+
+```bash
+cd /path/to/dsh-bridge
+npm run check   # 对全部 .js / .mjs 执行 node --check 语法检查
+npm test        # 运行完整自动化测试套件（配置权限、RBAC、Unix 套接字、stdio MCP 子进程、全双工/SSE、设置页 UI）
+```

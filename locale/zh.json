@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "外部主控桥接（External Leader Bridge）",
+    "description": "通过受控的非 owner DSH remoteAccess 权限策略，在本机私有 Unix 域套接字（0600 + Bearer 令牌）上暴露白名单内的 DSH 会话，并配套通用 stdio MCP 服务与 CLI，供 Antigravity、Codex CLI 与 Claude Code 作为外部 Meta-Leader 协同调度。默认关闭；新建会话默认关闭。"
+  }
+}

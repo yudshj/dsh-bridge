@@ -1,0 +1,9 @@
+# DSH External Leader Bridge (@local/dsh-bridge).
+# Fail-closed defaults: disabled until turned on in Settings -> External Leader Bridge
+# (or overridden here). Creating new sessions (allowCreateSession) is also OFF by default.
+- insert:
+    - id: dsh-bridge
+      name: '@local/dsh-bridge'
+      config:
+        enabled: false
+        allowCreateSession: false

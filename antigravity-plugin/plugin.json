@@ -1,0 +1,12 @@
+{
+  "name": "dsh-bridge",
+  "displayName": "DSH Bridge",
+  "version": "0.1.0",
+  "description": "Sanctioned local Unix-socket bridge and full-duplex message bus for driving allowlisted DeepSeek Harness (DSH) sessions via non-owner remoteAccess RBAC.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List my allowlisted DSH sessions and show which ones are running or waiting on human approval.",
+    "Check the latest status of my allowlisted DSH session and send it the next review step.",
+    "Wait on the DSH duplex 'coord' and 'events' channels for incoming review requests or session completion events."
+  ]
+}

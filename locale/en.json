@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "External Leader Bridge",
+    "description": "Exposes allowlisted DSH sessions over a private local Unix domain socket (0600 + Bearer token) using sanctioned non-owner DSH remoteAccess peers, paired with a universal stdio MCP server and CLI for Antigravity, Codex CLI, and Claude Code. Off by default; new session creation is off by default."
+  }
+}

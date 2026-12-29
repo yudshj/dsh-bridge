@@ -1,0 +1,14 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+*.pem
+*.key
+token
+bridge.sock
+settings.json
+status.json
+created-sessions.json
+channels/
+.dsh/

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Square icon with ~10% outer margin (13px inset on 128x128) and high contrast on light & dark themes -->
+  <rect x="13" y="13" width="102" height="102" rx="22" fill="#1746a2" stroke="#93c5fd" stroke-width="4"/>
+  <rect x="26" y="34" width="28" height="60" rx="7" fill="none" stroke="#ffffff" stroke-width="6"/>
+  <circle cx="40" cy="52" r="4.5" fill="#ffffff"/>
+  <path d="M33 74h14" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round"/>
+  <rect x="74" y="34" width="28" height="60" rx="7" fill="#ffffff"/>
+  <path d="M82 52h12M82 64h12M82 76h8" stroke="#1746a2" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M54 57h18" stroke="#93c5fd" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M66 50l8 7-8 7" fill="none" stroke="#93c5fd" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M74 75H56" stroke="#bfdbfe" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M62 68l-8 7 8 7" fill="none" stroke="#bfdbfe" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

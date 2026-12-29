@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "dsh-bridge": {
+      "command": "node",
+      "args": [
+        "/path/to/dsh-bridge/mcp/server.mjs",
+        "--client",
+        "antigravity"
+      ]
+    }
+  }
+}

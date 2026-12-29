@@ -1,0 +1,60 @@
+{
+  "name": "@local/dsh-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sanctioned DSH Cordis Host+Client plugin, Unix-socket bridge, universal stdio MCP server, and CLI for external Meta-Leaders (Antigravity, Codex CLI, Claude Code).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "bin": {
+    "dsh-bridge": "./bin/dsh-bridge.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./lib/client": "./lib/client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "mcp",
+    "bin",
+    "antigravity-plugin",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && for f in lib/*.js mcp/*.mjs bin/*.mjs test/*.mjs; do node --check \"$f\"; done",
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}
